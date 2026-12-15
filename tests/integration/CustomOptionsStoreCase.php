@@ -700,7 +700,11 @@ abstract class CustomOptionsStoreCase extends TestCase
             return;
         }
         $item = self::$objectManager->create(SourceItemInterface::class);
-        $item->setSku($sku)->setSourceCode($sourceCode)->setQuantity(100.0)->setStatus(1);
+        // The source item's setters return nothing, so they are not chained.
+        $item->setSku($sku);
+        $item->setSourceCode($sourceCode);
+        $item->setQuantity(100.0);
+        $item->setStatus(1);
         self::$objectManager->get(SourceItemsSaveInterface::class)->execute([$item]);
         $connection = $this->connection();
         $others = $connection->fetchCol(
@@ -710,7 +714,8 @@ abstract class CustomOptionsStoreCase extends TestCase
         $items = [];
         foreach ($others as $other) {
             $item = self::$objectManager->create(SourceItemInterface::class);
-            $item->setSku($sku)->setSourceCode((string) $other);
+            $item->setSku($sku);
+            $item->setSourceCode((string) $other);
             $items[] = $item;
         }
         if ($items !== []) {
