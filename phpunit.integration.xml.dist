@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+/**
+ * Hyvä Themes - https://hyva.io
+ * Copyright © Hyvä Themes 2020-present. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+-->
+<!--
+    PHPUnit 10 config for tests/integration: the module against a live
+    development Magento (MAGENTO_ROOT, default /var/www/html), booted
+    through app/bootstrap.php. The tests make products of their own, place
+    orders for them at checkout and through the order API, and delete the
+    products after. The orders stay, under custom-options-proof@example.com.
+-->
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="https://schema.phpunit.de/10.4/phpunit.xsd"
+         bootstrap="tests/integration/bootstrap.php"
+         colors="true"
+         beStrictAboutTestsThatDoNotTestAnything="false"
+         failOnEmptyTestSuite="true"
+         failOnRisky="false"
+         failOnWarning="false">
+    <testsuites>
+        <testsuite name="integration">
+            <directory>tests/integration</directory>
+        </testsuite>
+    </testsuites>
+</phpunit>

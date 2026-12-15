@@ -1,0 +1,26 @@
+<?xml version="1.0"?>
+<!--
+/**
+ * Hyvä Themes - https://hyva.io
+ * Copyright © Hyvä Themes 2020-present. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+-->
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:framework:ObjectManager/etc/config.xsd">
+    <type name="Magento\Sales\Api\OrderRepositoryInterface">
+        <!-- sortOrder 14: after a module that answers a repeated request with
+             the order it already placed (an around plugin at 10 or below),
+             after hyva-themes/magento2-order-api-bundles links a bundle's rows
+             (12), and after 13, which another module of ours takes. -->
+        <plugin name="hyva_order_api_custom_options_complete_rows"
+                type="Hyva\OrderApiCustomOptions\Plugin\CompleteCustomOptionRowsPlugin"
+                sortOrder="14"/>
+    </type>
+    <!-- Its own emulation object, so starting and stopping the store's
+         environment never ends an emulation someone else started. -->
+    <type name="Hyva\OrderApiCustomOptions\Model\StorefrontEnvironment">
+        <arguments>
+            <argument name="emulation" xsi:type="object" shared="false">Magento\Store\Model\App\Emulation</argument>
+        </arguments>
+    </type>
+</config>

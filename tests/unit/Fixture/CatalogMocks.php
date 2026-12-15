@@ -1,0 +1,139 @@
+<?php
+/**
+ * Hyvä Themes - https://hyva.io
+ * Copyright © Hyvä Themes 2020-present. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+declare(strict_types=1);
+
+namespace Hyva\OrderApiCustomOptions\Test\Unit\Fixture;
+
+use Magento\Catalog\Model\Product;
+use Magento\Catalog\Model\Product\Option;
+use Magento\Catalog\Model\Product\Type\Simple;
+use Magento\Framework\DataObject;
+use PHPUnit\Framework\MockObject\MockObject;
+
+/**
+ * Catalog products and custom options as core's option code finds them: a product model that holds its data,
+ * with its options on it, and a product type that records what it was asked.
+ */
+trait CatalogMocks
+{
+    /** @var array<int, array{0: string, 1: mixed}> what the type was called with, in order */
+    private array $typeCalls = [];
+
+    /**
+     * A catalog product holding its data and options.
+     *
+     * @param int $id
+     * @param string $sku
+     * @param string $typeId
+     * @param Option[] $options
+     * @param Simple|null $ownType
+     */
+    private function product(
+        int $id,
+        string $sku,
+        string $typeId,
+        array $options,
+        ?Simple $ownType = null,
+    ): Product&MockObject {
+        $product = $this->getMockBuilder(Product::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['getId', 'getTypeInstance', 'getProductOptionsCollection'])
+            ->getMock();
+        $product->method('getId')->willReturn($id);
+        $product->method('getTypeInstance')->willReturn($ownType ?? $this->createMock(Simple::class));
+        $product->setData(['entity_id' => $id, 'sku' => $sku, 'type_id' => $typeId, 'has_options' => $options !== []]);
+        $product->setOptions($options);
+        return $product;
+    }
+
+    /**
+     * A custom option of the catalog.
+     *
+     * @param int $id
+     * @param string $group core's option group: text, select, date or file
+     * @param int[] $valueIds the values a list option holds
+     */
+    private function option(int $id, string $group, array $valueIds = []): Option&MockObject
+    {
+        $option = $this->getMockBuilder(Option::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['getId', 'getGroupByType', 'getValueById'])
+            ->getMock();
+        $option->method('getId')->willReturn((string) $id);
+        $option->method('getGroupByType')->willReturn($group);
+        $option->method('getValueById')->willReturnCallback(
+            static fn ($valueId): ?DataObject => in_array((string) $valueId, array_map('strval', $valueIds), true)
+                ? new DataObject(['option_type_id' => $valueId])
+                : null,
+        );
+        return $option;
+    }
+
+    /**
+     * A product type standing in for core's.
+     *
+     * A product type standing in for core's: the cart preparation answers $prepared, and the options list and sku
+     * are what core would make of the options it was given.
+     *
+     * @param array $orderOptions
+     * @param string $skuParts
+     * @param array|string $prepared what prepareForCartAdvanced answers: the products, or core's refusal
+     */
+    private function coreType(
+        array $orderOptions,
+        string $skuParts = '',
+        array|string|null $prepared = null,
+    ): Simple&MockObject {
+        $type = $this->createMock(Simple::class);
+        $type->method('prepareForCartAdvanced')->willReturnCallback(
+            function (DataObject $buyRequest, Product $product, $mode) use ($prepared): array|string {
+                $this->typeCalls[] = ['prepare', [
+                    'options' => $buyRequest->getData('options'),
+                    'qty' => $buyRequest->getData('qty'),
+                    'mode' => $mode,
+                    'skip_required' => $product->getSkipCheckRequiredOption(),
+                    'product' => $product,
+                ]];
+                return $prepared ?? [$product];
+            },
+        );
+        $type->method('getOrderOptions')->willReturnCallback(function (Product $product) use ($orderOptions): array {
+            $this->typeCalls[] = ['getOrderOptions', $product];
+            return $orderOptions === []
+                ? ['info_buyRequest' => []]
+                : ['info_buyRequest' => [], 'options' => $orderOptions];
+        });
+        $type->method('getOptionSku')->willReturnCallback(function (Product $product, $sku) use ($skuParts): string {
+            $this->typeCalls[] = ['getOptionSku', $sku];
+            return $sku . $skuParts;
+        });
+        return $type;
+    }
+
+    /**
+     * An options list entry with the seven keys core writes.
+     *
+     * @param int $optionId
+     * @param string $label
+     * @param string $value
+     * @param string $type
+     * @return array an options list entry with the seven keys core writes
+     */
+    private static function entry(int $optionId, string $label, string $value, string $type = 'field'): array
+    {
+        return [
+            'label' => $label,
+            'value' => $value,
+            'print_value' => $value,
+            'option_id' => (string) $optionId,
+            'option_type' => $type,
+            'option_value' => $value,
+            'custom_view' => false,
+        ];
+    }
+}

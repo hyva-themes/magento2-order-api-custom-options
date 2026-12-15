@@ -1,0 +1,157 @@
+<?php
+/**
+ * Hyvä Themes - https://hyva.io
+ * Copyright © Hyvä Themes 2020-present. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+declare(strict_types=1);
+
+namespace Hyva\OrderApiCustomOptions\Model;
+
+use Magento\Catalog\Api\Data\ProductCustomOptionInterface;
+use Magento\Catalog\Model\Product;
+use Magento\Catalog\Model\Product\Option;
+use Magento\Catalog\Model\Product\Type;
+use Magento\Catalog\Model\Product\Type\AbstractType;
+use Magento\Catalog\Model\Product\Type\Simple;
+use Magento\Framework\DataObject;
+
+/**
+ * Lets core's own custom option code produce a row's options list and sku, as the checkout does.
+ *
+ * The chosen options go through the product type's cart preparation, in lite mode and without the check for
+ * required options, as Magento's admin reorder does. The same type then gives the options list
+ * (getOrderOptions) and the sku (getOptionSku). Only those two are taken; nothing is built here.
+ *
+ * Simple and virtual products use their own type. Every other type uses core's Simple type, whose custom
+ * option code is the one all types inherit: a bundle's or a configurable's own getOrderOptions reads more than
+ * custom options and fails on a product prepared with custom options alone.
+ */
+class CoreOptionFormatter
+{
+    /**
+     * Option groups the order API cannot carry a value for yet: a row with one stays as posted. A group taken
+     * off this list is formatted by core like any other.
+     */
+    private const GROUPS_NOT_CARRIED = [ProductCustomOptionInterface::OPTION_GROUP_FILE];
+
+    /**
+     * The length of sales_order_item.sku; the checkout stores the first 255 characters of a longer sku.
+     */
+    private const SKU_LENGTH = 255;
+
+    private const TYPES_WITH_OWN_OPTION_CODE = [Type::TYPE_SIMPLE, Type::TYPE_VIRTUAL];
+
+    /**
+     * Takes the catalog reader and core's Simple type.
+     *
+     * @param CatalogCustomOptions $catalogOptions
+     * @param Simple $simpleType the option code for every type other than simple and virtual
+     */
+    public function __construct(
+        private readonly CatalogCustomOptions $catalogOptions,
+        private readonly Simple $simpleType,
+    ) {
+    }
+
+    /**
+     * Gives the options list and the sku core makes of the options a row names.
+     *
+     * @param OptionOwner $owner
+     * @param array $requested option id => value, as Magento keeps them in the row's buy request
+     * @param float $quantity the row's ordered quantity, as the cart preparation is given one
+     * @return FormattedOptions|null null: nothing to write, the row stays as posted
+     * @throws \Throwable whatever core's preparation or formatting throws on a value it cannot read; the
+     *     caller leaves the row as posted
+     */
+    public function format(OptionOwner $owner, array $requested, float $quantity): ?FormattedOptions
+    {
+        $product = $owner->product;
+        $chosen = $this->optionsTheCatalogHolds($product, $requested);
+        if ($chosen === null || $chosen === [] || $owner->baseSku === '') {
+            return null;
+        }
+        $type = $this->optionCodeOf($product);
+        $product->setSkipCheckRequiredOption(true);
+        $prepared = $type->prepareForCartAdvanced(
+            new DataObject(['qty' => $quantity > 0 ? $quantity : 1.0, 'options' => $chosen]),
+            $product,
+            AbstractType::PROCESS_MODE_LITE,
+        );
+        if (!is_array($prepared)) {
+            return null;
+        }
+        $options = array_values($type->getOrderOptions($product)['options'] ?? []);
+        if ($options === []) {
+            return null;
+        }
+        $sku = (string) $type->getOptionSku($product, $owner->baseSku);
+        if ($product->getHasError()) {
+            return null;
+        }
+        return new FormattedOptions($options, mb_substr($sku, 0, self::SKU_LENGTH));
+    }
+
+    /**
+     * Gives the requested options the catalog still holds.
+     *
+     * Leaves out an option id the product does not hold, and a list option naming a value it does not hold.
+     * They stay in the row's buy request.
+     *
+     * @param Product $product
+     * @param array $requested
+     * @return array|null null: an option the order API cannot carry, or a value that is no text
+     */
+    private function optionsTheCatalogHolds(Product $product, array $requested): ?array
+    {
+        $held = $this->catalogOptions->byId($product);
+        $chosen = [];
+        foreach ($requested as $optionId => $value) {
+            $option = $held[(int) $optionId] ?? null;
+            if ($option === null) {
+                continue;
+            }
+            if (in_array($option->getGroupByType(), self::GROUPS_NOT_CARRIED, true) || !is_scalar($value)) {
+                return null;
+            }
+            if ($option->getGroupByType() === ProductCustomOptionInterface::OPTION_GROUP_SELECT
+                && !$this->holdsEveryValue($option, (string) $value)
+            ) {
+                continue;
+            }
+            $chosen[(int) $optionId] = (string) $value;
+        }
+        return $chosen;
+    }
+
+    /**
+     * Says whether a list option holds every value id of a comma-separated list.
+     *
+     * @param Option $option
+     * @param string $valueIds
+     * @return bool
+     */
+    private function holdsEveryValue(Option $option, string $valueIds): bool
+    {
+        foreach (explode(',', $valueIds) as $valueId) {
+            if ($option->getValueById(trim($valueId)) === null) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Gives the product type whose custom option code formats the product.
+     *
+     * @param Product $product
+     * @return AbstractType
+     */
+    private function optionCodeOf(Product $product): AbstractType
+    {
+        return in_array($product->getTypeId(), self::TYPES_WITH_OWN_OPTION_CODE, true)
+            ? $product->getTypeInstance()
+            : $this->simpleType;
+    }
+}

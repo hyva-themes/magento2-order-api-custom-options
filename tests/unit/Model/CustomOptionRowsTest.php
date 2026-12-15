@@ -1,0 +1,378 @@
+<?php
+/**
+ * Hyvä Themes - https://hyva.io
+ * Copyright © Hyvä Themes 2020-present. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+declare(strict_types=1);
+
+namespace Hyva\OrderApiCustomOptions\Test\Unit\Model;
+
+use Hyva\OrderApiCustomOptions\Model\CatalogCustomOptions;
+use Hyva\OrderApiCustomOptions\Model\CoreOptionFormatter;
+use Hyva\OrderApiCustomOptions\Model\CustomOptionRows;
+use Hyva\OrderApiCustomOptions\Model\OptionOwner;
+use Hyva\OrderApiCustomOptions\Model\OptionOwnerResolver;
+use Hyva\OrderApiCustomOptions\Model\PostedCustomOptions;
+use Hyva\OrderApiCustomOptions\Model\StorefrontEnvironment;
+use Hyva\OrderApiCustomOptions\Test\Unit\Fixture\CatalogMocks;
+use Hyva\OrderApiCustomOptions\Test\Unit\Fixture\OrderRows;
+use Magento\Catalog\Model\Product\Type\Simple;
+use Magento\Sales\Api\Data\OrderItemInterface;
+use Magento\Sales\Model\Order\Item;
+use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\TestCase;
+use Psr\Log\LoggerInterface;
+
+/**
+ * A posted row with custom options gets the options list and the sku the checkout writes, or stays exactly as
+ * posted: the order is never refused over its custom options.
+ */
+class CustomOptionRowsTest extends TestCase
+{
+    use CatalogMocks;
+    use OrderRows;
+
+    private const LIST = [
+        ['label' => 'Monogram', 'value' => 'LBH', 'print_value' => 'LBH', 'option_id' => '5',
+            'option_type' => 'field', 'option_value' => 'LBH', 'custom_view' => false],
+        ['label' => 'Embossing', 'value' => 'Gold foil', 'print_value' => 'Gold foil', 'option_id' => '6',
+            'option_type' => 'drop_down', 'option_value' => '12', 'custom_view' => false],
+    ];
+
+    /** @var array<int, array{0: int, 1: int, 2: int[]}> every owner asked: product id, store id, option ids */
+    private array $resolved = [];
+
+    /** @var int[] the store views the formatting ran in */
+    private array $storefronts = [];
+
+    /** @var array<int, array{0: string, 1: array}> */
+    private array $logged = [];
+
+    /** @var callable(int, int): ?OptionOwner */
+    private $owner;
+
+    /**
+     * Starts a case.
+     */
+    protected function setUp(): void
+    {
+        $this->owner = fn (int $productId): ?OptionOwner => new OptionOwner($this->cushion(), 'cushion');
+    }
+
+    /**
+     * A posted row gets the options list and the sku and keeps what it was posted with.
+     */
+    #[Test]
+    public function aPostedRowGetsTheOptionsListAndTheSkuAndKeepsWhatItWasPostedWith(): void
+    {
+        $row = $this->posted(40, 'cushion', ['5' => 'LBH', '6' => '12']);
+        $productOption = $row->getProductOption();
+
+        $this->rows()->complete($this->order([$row]));
+
+        self::assertSame(['options' => self::LIST], $row->getProductOptions());
+        self::assertSame('cushion-GOLD', $row->getSku());
+        self::assertSame($productOption, $row->getProductOption());
+        self::assertSame(
+            ['5' => 'LBH', '6' => '12'],
+            (new PostedCustomOptions())->read($row),
+            'the posted options, which core turns into the buy request, are left as posted',
+        );
+        self::assertSame([[40, 1, [5, 6]]], $this->resolved);
+    }
+
+    /**
+     * The keys another module wrote on the row stay.
+     */
+    #[Test]
+    public function theKeysAnotherModuleWroteOnTheRowStay(): void
+    {
+        $bundleKeys = [
+            'bundle_options' => [9 => ['option_id' => 9, 'label' => 'Lamp', 'value' => []]],
+            'product_calculations' => 1,
+            'shipment_type' => 0,
+            'additional_options' => [['label' => 'Length', 'value' => '2 m']],
+        ];
+        $row = $this->posted(170, 'set', ['5' => 'LBH', '6' => '12'], ['product_type' => 'bundle']);
+        $row->setProductOptions($bundleKeys);
+
+        $this->rows()->complete($this->order([$row]));
+
+        self::assertSame($bundleKeys + ['options' => self::LIST], $row->getProductOptions());
+    }
+
+    /**
+     * A row without custom options is left alone.
+     */
+    #[Test]
+    public function aRowWithoutCustomOptionsIsLeftAlone(): void
+    {
+        $row = $this->posted(40, 'mug', []);
+
+        $this->rows()->complete($this->order([$row]));
+
+        self::assertNull($row->getProductOptions());
+        self::assertSame('mug', $row->getSku());
+        self::assertSame([], $this->resolved);
+    }
+
+    /**
+     * A stored row is left alone.
+     */
+    #[Test]
+    public function aStoredRowIsLeftAlone(): void
+    {
+        $row = $this->posted(40, 'cushion', ['5' => 'LBH'], ['item_id' => 301]);
+
+        $this->rows()->complete($this->order([$row]));
+
+        self::assertNull($row->getProductOptions());
+        self::assertSame('cushion', $row->getSku());
+        self::assertSame([], $this->resolved);
+    }
+
+    /**
+     * A row under a parent row is left as core leaves it.
+     */
+    #[Test]
+    public function aRowUnderAParentRowIsLeftAsCoreLeavesIt(): void
+    {
+        $underParent = $this->posted(50, 'shirt-blue', ['7' => 'A']);
+        $underParent->setData(
+            OrderItemInterface::PARENT_ITEM,
+            self::item(['sku' => 'shirt', 'product_type' => 'configurable']),
+        );
+        $withParentId = $this->posted(51, 'shirt-red', ['7' => 'A'], ['parent_item_id' => 300]);
+
+        $this->rows()->complete($this->order([$underParent, $withParentId]));
+
+        self::assertNull($underParent->getProductOptions());
+        self::assertNull($withParentId->getProductOptions());
+        self::assertSame([], $this->resolved);
+    }
+
+    /**
+     * A row that has its list is not written again nor its sku suffixed again.
+     */
+    #[Test]
+    public function aRowThatHasItsListIsNotWrittenAgainNorItsSkuSuffixedAgain(): void
+    {
+        $row = $this->posted(40, 'cushion-GOLD', ['5' => 'LBH', '6' => '12']);
+        $row->setProductOptions(['info_buyRequest' => ['qty' => 1], 'options' => self::LIST]);
+
+        $this->rows()->complete($this->order([$row]));
+
+        self::assertSame('cushion-GOLD', $row->getSku());
+        self::assertSame(['info_buyRequest' => ['qty' => 1], 'options' => self::LIST], $row->getProductOptions());
+        self::assertSame([], $this->resolved);
+    }
+
+    /**
+     * The same unsaved order completed twice is completed once.
+     */
+    #[Test]
+    public function theSameUnsavedOrderCompletedTwiceIsCompletedOnce(): void
+    {
+        $row = $this->posted(40, 'cushion', ['5' => 'LBH', '6' => '12']);
+        $order = $this->order([$row]);
+
+        $this->rows()->complete($order);
+        $this->rows()->complete($order);
+
+        self::assertSame('cushion-GOLD', $row->getSku());
+        self::assertSame(['options' => self::LIST], $row->getProductOptions());
+        self::assertCount(1, $this->resolved);
+    }
+
+    /**
+     * Two rows of one product are each formatted on a product of their own.
+     */
+    #[Test]
+    public function twoRowsOfOneProductAreEachFormattedOnAProductOfTheirOwn(): void
+    {
+        $products = [];
+        $this->owner = function () use (&$products): OptionOwner {
+            $products[] = $product = $this->cushion();
+            return new OptionOwner($product, 'cushion');
+        };
+        $first = $this->posted(40, 'cushion', ['5' => 'LBH', '6' => '12']);
+        $second = $this->posted(40, 'cushion', ['5' => 'ZZ']);
+
+        $this->rows()->complete($this->order([$first, $second]));
+
+        self::assertCount(2, $products);
+        self::assertNotSame($products[0], $products[1]);
+        $isPreparation = static fn (array $call): bool => $call[0] === 'prepare';
+        $prepared = array_values(array_filter($this->typeCalls, $isPreparation));
+        self::assertSame($products[0], $prepared[0][1]['product']);
+        self::assertSame($products[1], $prepared[1][1]['product']);
+        self::assertSame([5 => 'ZZ'], $prepared[1][1]['options']);
+    }
+
+    /**
+     * A row without an owner stays exactly as posted.
+     */
+    #[Test]
+    public function aRowWithoutAnOwnerStaysExactlyAsPosted(): void
+    {
+        $this->owner = static fn (): ?OptionOwner => null;
+        $row = $this->posted(404, 'gone', ['5' => 'LBH']);
+        $before = $row->getData();
+
+        $this->rows()->complete($this->order([$row]));
+
+        self::assertSame($before, $row->getData());
+        self::assertSame([], $this->logged);
+    }
+
+    /**
+     * What core throws leaves the row as posted is logged and the next row is still completed.
+     */
+    #[Test]
+    public function whatCoreThrowsLeavesTheRowAsPostedIsLoggedAndTheNextRowIsStillCompleted(): void
+    {
+        $failing = $this->posted(42, 'voucher', ['8' => 'not a date']);
+        $before = $failing->getData();
+        $next = $this->posted(40, 'cushion', ['5' => 'LBH', '6' => '12']);
+        $this->owner = function (int $productId): OptionOwner {
+            if ($productId !== 42) {
+                return new OptionOwner($this->cushion(), 'cushion');
+            }
+            $type = $this->createMock(Simple::class);
+            $type->method('prepareForCartAdvanced')->willReturnCallback(static fn ($request, $product) => [$product]);
+            $type->method('getOrderOptions')->willThrowException(
+                new \Exception('Failed to parse time string (not a date)'),
+            );
+            return new OptionOwner(
+                $this->product(42, 'voucher', 'simple', [$this->option(8, 'date')], $type),
+                'voucher',
+            );
+        };
+
+        $this->rows()->complete($this->order([$failing, $next]));
+
+        self::assertSame($before, $failing->getData());
+        self::assertSame('cushion-GOLD', $next->getSku());
+        self::assertCount(1, $this->logged);
+        self::assertSame('voucher', $this->logged[0][1]['sku']);
+        self::assertSame('Failed to parse time string (not a date)', $this->logged[0][1]['exception']->getMessage());
+    }
+
+    /**
+     * A failure after the list was made writes nothing.
+     */
+    #[Test]
+    public function aFailureAfterTheListWasMadeWritesNothing(): void
+    {
+        $this->owner = function (): OptionOwner {
+            $type = $this->createMock(Simple::class);
+            $type->method('prepareForCartAdvanced')->willReturnCallback(static fn ($request, $product) => [$product]);
+            $type->method('getOrderOptions')->willReturn(['options' => self::LIST]);
+            $type->method('getOptionSku')->willThrowException(new \TypeError('sku'));
+            return new OptionOwner(
+                $this->product(40, 'cushion', 'simple', [$this->option(5, 'text')], $type),
+                'cushion',
+            );
+        };
+        $row = $this->posted(40, 'cushion', ['5' => 'LBH']);
+
+        $this->rows()->complete($this->order([$row]));
+
+        self::assertNull($row->getProductOptions());
+        self::assertSame('cushion', $row->getSku());
+    }
+
+    /**
+     * A database error while reading the catalog leaves the row as posted.
+     */
+    #[Test]
+    public function aDatabaseErrorWhileReadingTheCatalogLeavesTheRowAsPosted(): void
+    {
+        $this->owner = static function (): never {
+            throw new \Zend_Db_Statement_Exception('SQLSTATE[HY000]: General error');
+        };
+        $row = $this->posted(40, 'cushion', ['5' => 'LBH']);
+
+        $this->rows()->complete($this->order([$row]));
+
+        self::assertNull($row->getProductOptions());
+        self::assertCount(1, $this->logged);
+    }
+
+    /**
+     * The rows store view is used and otherwise the orders.
+     */
+    #[Test]
+    public function theRowsStoreViewIsUsedAndOtherwiseTheOrders(): void
+    {
+        $own = $this->posted(40, 'cushion', ['5' => 'LBH'], ['store_id' => 3]);
+        $none = $this->posted(40, 'cushion', ['5' => 'LBH'], ['store_id' => null]);
+
+        $this->rows()->complete($this->order([$own, $none], 2));
+
+        self::assertSame([3, 2], $this->storefronts);
+        self::assertSame([3, 2], array_column($this->resolved, 1));
+    }
+
+    /**
+     * A row that is no order item model is left alone.
+     */
+    #[Test]
+    public function aRowThatIsNoOrderItemModelIsLeftAlone(): void
+    {
+        $row = $this->createMock(OrderItemInterface::class);
+        $row->expects(self::never())->method('setSku');
+
+        $this->rows()->complete($this->order([$row]));
+
+        self::assertSame([], $this->resolved);
+    }
+
+    /**
+     * A cushion whose type makes the list above and appends -GOLD.
+     */
+    private function cushion(): \Magento\Catalog\Model\Product
+    {
+        return $this->product(
+            40,
+            'cushion',
+            'simple',
+            [$this->option(5, 'text'), $this->option(6, 'select', [11, 12])],
+            $this->coreType(self::LIST, '-GOLD'),
+        );
+    }
+
+    /**
+     * The completion with the test's owners, storefront and logger.
+     */
+    private function rows(): CustomOptionRows
+    {
+        $owners = $this->createMock(OptionOwnerResolver::class);
+        $owners->method('resolve')->willReturnCallback(function (
+            int $productId,
+            int $storeId,
+            array $optionIds,
+        ): ?OptionOwner {
+            $this->resolved[] = [$productId, $storeId, $optionIds];
+            return ($this->owner)($productId, $storeId);
+        });
+        $storefront = $this->createMock(StorefrontEnvironment::class);
+        $storefront->method('run')->willReturnCallback(function (int $storeId, callable $work): mixed {
+            $this->storefronts[] = $storeId;
+            return $work();
+        });
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->method('warning')->willReturnCallback(function ($message, array $context): void {
+            $this->logged[] = [$message, $context];
+        });
+        return new CustomOptionRows(
+            new PostedCustomOptions(),
+            $owners,
+            new CoreOptionFormatter(new CatalogCustomOptions(), $this->createMock(Simple::class)),
+            $storefront,
+            $logger,
+        );
+    }
+}
