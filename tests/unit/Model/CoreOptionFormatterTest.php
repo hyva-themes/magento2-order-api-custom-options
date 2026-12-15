@@ -101,7 +101,7 @@ class CoreOptionFormatterTest extends TestCase
         $simple = $this->coreType([self::entry(5, 'Wrapping', 'Paper', 'drop_down')], '-WRAP');
         $product = $this->product(170, 'set', $typeId, [$this->option(5, 'select', [9])], $ownType);
 
-        $result = (new CoreOptionFormatter(new CatalogCustomOptions(), $simple))
+        $result = (new CoreOptionFormatter(new CatalogCustomOptions(), $simple, $this->requestValuesAsPosted()))
             ->format(new OptionOwner($product, 'set'), ['5' => '9'], 1.0);
 
         self::assertSame('set-WRAP', $result->sku);
@@ -118,7 +118,7 @@ class CoreOptionFormatterTest extends TestCase
         $simple->expects(self::never())->method('prepareForCartAdvanced');
         $product = $this->product(41, 'voucher', 'virtual', [$this->option(5, 'text')], $own);
 
-        $result = (new CoreOptionFormatter(new CatalogCustomOptions(), $simple))
+        $result = (new CoreOptionFormatter(new CatalogCustomOptions(), $simple, $this->requestValuesAsPosted()))
             ->format(new OptionOwner($product, 'voucher'), ['5' => 'Ann'], 1.0);
 
         self::assertSame('voucher-N', $result->sku);
@@ -399,6 +399,10 @@ class CoreOptionFormatterTest extends TestCase
      */
     private function formatter(): CoreOptionFormatter
     {
-        return new CoreOptionFormatter(new CatalogCustomOptions(), $this->createMock(Simple::class));
+        return new CoreOptionFormatter(
+            new CatalogCustomOptions(),
+            $this->createMock(Simple::class),
+            $this->requestValuesAsPosted(),
+        );
     }
 }

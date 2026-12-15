@@ -20,10 +20,13 @@ class FormattedOptions
      * @param array $options the entries of product_options.options, each with the seven keys core writes:
      *     label, value, print_value, option_id, option_type, option_value, custom_view
      * @param string $sku the base sku with the options' parts, at most 255 characters
+     * @param array $buyRequestValues option id => the value in the shape the checkout keeps it in the buy
+     *     request, for each option whose shape differs from the posted string
      */
     public function __construct(
         public readonly array $options,
         public readonly string $sku,
+        public readonly array $buyRequestValues = [],
     ) {
     }
 }

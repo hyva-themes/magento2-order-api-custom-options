@@ -44,4 +44,31 @@ class PostedCustomOptions
         }
         return $options;
     }
+
+    /**
+     * Gives posted options the value the row's buy request is to keep, in place of the posted string.
+     *
+     * Core's order item repository builds the buy request from these objects when it saves the row
+     * (ProductOptionProcessor::convertToBuyRequest), so the buy request gets the given shape. Only the CustomOption
+     * models Magento's deserialization builds are changed; another implementation keeps its value.
+     *
+     * @param OrderItemInterface $item
+     * @param array $values option id => value
+     * @return void
+     */
+    public function replaceValues(OrderItemInterface $item, array $values): void
+    {
+        $posted = $item->getProductOption()?->getExtensionAttributes()?->getCustomOptions();
+        if ($values === [] || !is_array($posted)) {
+            return;
+        }
+        foreach ($posted as $customOption) {
+            if ($customOption instanceof DataObject && $customOption instanceof CustomOptionInterface
+                && array_key_exists((int) $customOption->getOptionId(), $values)
+            ) {
+                $value = $values[(int) $customOption->getOptionId()];
+                $customOption->setData(CustomOptionInterface::OPTION_VALUE, $value);
+            }
+        }
+    }
 }

@@ -103,9 +103,6 @@ abstract class CustomOptionsStoreCase extends TestCase
         'info_buyRequest.selected_configurable_option' => 'the storefront form\'s configurable field',
         'info_buyRequest.super_attribute' => 'a configurable sold as its child has no configurable attributes in the'
             . ' post',
-        'info_buyRequest.options' => 'a list option is an array at checkout and the string the client posted'
-            . ' through the order API; a date or time is the storefront form\'s input at checkout and the stored'
-            . ' value through the order API',
         'info_buyRequest.qty' => 'a number at checkout and the ordered quantity Magento rebuilds through the order'
             . ' API',
     ];
@@ -188,6 +185,8 @@ abstract class CustomOptionsStoreCase extends TestCase
         $this->configBefore = [];
         $this->setConfig('carriers/flatrate/active', '1');
         $this->setConfig('payment/checkmo/active', '1');
+        // Dates are entered in drop-downs, Magento's default; a calendar posts what the browser's picker writes.
+        $this->setConfig('catalog/custom_options/use_calendar', '0');
         $this->forgetLoadedOrders();
     }
 
@@ -988,7 +987,10 @@ abstract class CustomOptionsStoreCase extends TestCase
         $checkoutRequest = $checkout['info_buyRequest'] ?? [];
         $postedRequest = $posted['info_buyRequest'] ?? [];
         foreach (array_unique(array_merge(array_keys($checkoutRequest), array_keys($postedRequest))) as $key) {
-            if (($checkoutRequest[$key] ?? null) == ($postedRequest[$key] ?? null)) {
+            $same = $key === 'options'
+                ? ($checkoutRequest[$key] ?? null) === ($postedRequest[$key] ?? null)
+                : ($checkoutRequest[$key] ?? null) == ($postedRequest[$key] ?? null);
+            if ($same) {
                 continue;
             }
             if (isset(self::ACCEPTED_DIFFERENCES['info_buyRequest.' . $key])) {

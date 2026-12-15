@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace Hyva\OrderApiCustomOptions\Test\Unit\Fixture;
 
+use Hyva\OrderApiCustomOptions\Model\CheckoutRequestValues;
 use Magento\Catalog\Model\Product;
 use Magento\Catalog\Model\Product\Option;
 use Magento\Catalog\Model\Product\Type\Simple;
@@ -113,6 +114,22 @@ trait CatalogMocks
             return $sku . $skuParts;
         });
         return $type;
+    }
+
+    /**
+     * Gives every value to the buy request as posted, or as the map says.
+     *
+     * @param array $shaped option id => the value the buy request is to keep
+     * @return CheckoutRequestValues
+     */
+    private function requestValuesAsPosted(array $shaped = []): CheckoutRequestValues
+    {
+        $values = $this->createMock(CheckoutRequestValues::class);
+        $values->method('forBuyRequest')->willReturnCallback(
+            static fn (Option $option, Product $product, string $value): string|array
+                => $shaped[(int) $option->getId()] ?? $value,
+        );
+        return $values;
     }
 
     /**

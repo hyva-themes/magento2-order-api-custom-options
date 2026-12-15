@@ -118,7 +118,9 @@ class CustomOptionRows
     }
 
     /**
-     * Writes the options list and the sku on the row; every other key of its product options stays.
+     * Writes the options list and the sku on the row, and the buy request's values in the checkout's shape.
+     *
+     * Every other key of the row's product options stays.
      *
      * @param Item $item
      * @param FormattedOptions $formatted
@@ -131,5 +133,6 @@ class CustomOptionRows
         $productOptions['options'] = $formatted->options;
         $item->setProductOptions($productOptions);
         $item->setSku($formatted->sku);
+        $this->postedOptions->replaceValues($item, $formatted->buyRequestValues);
     }
 }

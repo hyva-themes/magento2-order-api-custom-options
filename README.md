@@ -78,7 +78,8 @@ For the post above, with Embossing value 12 "Gold foil" (sku `GOLD`), Extras val
 ```json
 {"sku": "cushion-GOLD-RIB-BOX-DAY",
  "product_options": {
-   "info_buyRequest": {"qty": 1, "options": {"5": "LBH", "6": "12", "7": "33,31", "8": "2026-12-24 00:00:00"}},
+   "info_buyRequest": {"qty": 1, "options": {"5": "LBH", "6": "12", "7": ["33", "31"],
+     "8": {"month": "12", "day": "24", "year": "2026", "date_internal": "2026-12-24 00:00:00"}}},
    "options": [
      {"label": "Monogram", "value": "LBH", "print_value": "LBH", "option_id": "5",
       "option_type": "field", "option_value": "LBH", "custom_view": false},
@@ -91,7 +92,7 @@ For the post above, with Embossing value 12 "Gold foil" (sku `GOLD`), Extras val
    ]}}
 ```
 
-The options list is in the order of the product's options, as at checkout. The titles are the store view's own. A date is shown in the store view's locale: "24 dec 2026" in a Dutch store view.
+The options list is in the order of the product's options, as at checkout. The buy request keeps the options in the checkout's shape too: a Checkbox or Multiple Select as a list of value ids, and a date or time as the fields the product page's drop-downs post, with the stored value as `date_internal`. The titles are the store view's own. A date is shown in the store view's locale: "24 dec 2026" in a Dutch store view.
 
 ### Configurable products
 
@@ -140,6 +141,8 @@ Magento itself gets this wrong before 2.4.9. A row posted back through the API l
 - **On Magento 2.4.9 and higher**, Magento fixes this itself and the module leaves it alone.
 - **On Magento 2.4.7 and 2.4.8**, the module does what 2.4.9 does: before the rows are saved through the REST or SOAP API, every row with an item id gets its stored options back. The buy request Magento rebuilds from the post is merged into them. Where `hyva-themes/magento2-order-api-bundles` is enabled, that module already does this, and this module doesn't do it a second time.
 
+Magento merges the buy request it rebuilds from the post into the stored one. A read order carries a Checkbox, Multiple Select or date option as the stored string, so after a post back those options are strings in the buy request again. This happens to an order placed at checkout in the same way.
+
 ## Where the module differs from the checkout
 
 The module lets Magento's own code make the list and the sku. Where it does something the checkout doesn't, this is why:
@@ -148,6 +151,7 @@ The module lets Magento's own code make the list and the sku. Where it does some
 - **Values the catalog no longer holds are left out**, where the checkout would refuse them. A sale made before an option was removed still arrives.
 - **The store view's environment.** The checkout formats a line in the storefront of its store view. An API call runs in the store of the call, which may be another one. The module formats each row as a storefront request of the order's store view does, with its locale and its configuration, so a date reads as it does on the checkout's row.
 - **A fresh product per row.** The module loads the product for each row on its own, never the copy Magento's product repository keeps for the request. Magento's option code leaves the chosen options on the product it prepares, and two rows of the same product share nothing.
+- **The buy request's shape.** Magento's order API keeps every posted value as a string. The module gives the buy request the checkout's shape: a list option through core's own `Select::prepareOptionValueForRequest`, and a date or time as the storefront's drop-downs post it (month, day and year in the store view's field order, then hour, minute and, in a 12-hour store, the day part), with `date_internal` as core's date option adds it. It does this through the posted options core builds the buy request from, so only when the whole row is completed. A row left as posted keeps the posted strings.
 - **A configurable sold as its child** is formatted through its configurable, see [Configurable products](#configurable-products).
 - **A dynamic bundle's selection skus** aren't appended, see [Bundles](#bundles).
 - **File options** aren't formatted yet. On the checkout, a file is uploaded to the cart first and its row links to a download that reads the cart. An order created through the API has no cart, so this needs its own transport.
@@ -165,7 +169,7 @@ The integration tests compare a row posted through the API with the checkout's r
 | `product_options` | `giftcard_lifetime`, `giftcard_is_redeemable`, `giftcard_email_template`, `giftcard_type` | Adobe Commerce only. `Magento_GiftCard` writes them on every row the checkout converts from a cart, in its plugin `append_gift_card_data_to_order` (`Magento\GiftCard\Model\Plugin\QuoteItem::afterConvert` on `Magento\Quote\Model\Quote\Item\ToOrderItem`). An order placed through the API has no cart to convert. |
 | `info_buyRequest` | `uenc`, `product`, `item`, `related_product`, `selected_configurable_option` | fields of the storefront's product form |
 | `info_buyRequest` | `super_attribute` | a configurable sold as its child carries no configurable attributes |
-| `info_buyRequest` | `options` | a Checkbox or Multiple Select is a list at checkout and the posted string through the API; a date or time is the form's input at checkout and the stored value through the API |
+| `info_buyRequest` | `options` of a date or time, where the store view enters dates in a calendar (`catalog/custom_options/use_calendar`) | the calendar posts the date as the browser's date picker writes it, which the stored value doesn't say; the posted value is kept |
 | `info_buyRequest` | `qty` | a number at checkout, the ordered quantity Magento rebuilds through the API |
 
 Two columns depend on what the client posts. The checkout stores the product's cost in `base_cost`, and `NULL` when the product has none, and `NULL` in `qty_backordered` unless the line was backordered. A client that leaves them out gets the column's default, 0. Post them as the checkout would: `"base_cost"` with the product's cost or `null`, `"qty_backordered": null`.

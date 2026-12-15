@@ -48,10 +48,12 @@ class CoreOptionFormatter
      *
      * @param CatalogCustomOptions $catalogOptions
      * @param Simple $simpleType the option code for every type other than simple and virtual
+     * @param CheckoutRequestValues $requestValues
      */
     public function __construct(
         private readonly CatalogCustomOptions $catalogOptions,
         private readonly Simple $simpleType,
+        private readonly CheckoutRequestValues $requestValues,
     ) {
     }
 
@@ -90,7 +92,34 @@ class CoreOptionFormatter
         if ($product->getHasError()) {
             return null;
         }
-        return new FormattedOptions($options, mb_substr($sku, 0, self::SKU_LENGTH));
+        return new FormattedOptions(
+            $options,
+            mb_substr($sku, 0, self::SKU_LENGTH),
+            $this->buyRequestValues($product, $chosen),
+        );
+    }
+
+    /**
+     * Gives the chosen values whose shape in the checkout's buy request differs from the posted string.
+     *
+     * @param Product $product
+     * @param array $chosen option id => posted value, of the options formatted
+     * @return array option id => the value as the checkout keeps it
+     */
+    private function buyRequestValues(Product $product, array $chosen): array
+    {
+        $held = $this->catalogOptions->byId($product);
+        $values = [];
+        foreach ($chosen as $optionId => $value) {
+            if ($value === '') {
+                continue;
+            }
+            $shaped = $this->requestValues->forBuyRequest($held[$optionId], $product, $value);
+            if ($shaped !== $value) {
+                $values[$optionId] = $shaped;
+            }
+        }
+        return $values;
     }
 
     /**

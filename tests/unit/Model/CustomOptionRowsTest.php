@@ -50,6 +50,13 @@ class CustomOptionRowsTest extends TestCase
     /** @var array<int, array{0: string, 1: array}> */
     private array $logged = [];
 
+    /**
+     * Option id => the value the buy request is to keep, where its shape differs from the posted string.
+     *
+     * @var array
+     */
+    private array $shaped = [];
+
     /** @var callable(int, int): ?OptionOwner */
     private $owner;
 
@@ -331,6 +338,39 @@ class CustomOptionRowsTest extends TestCase
     }
 
     /**
+     * The buy request gets the checkout's shape through the posted options core reads it from.
+     */
+    #[Test]
+    public function theBuyRequestGetsTheCheckoutsShapeThroughThePostedOptions(): void
+    {
+        $this->shaped = [6 => ['12']];
+        $row = $this->posted(40, 'cushion', ['5' => 'LBH', '6' => '12']);
+
+        $this->rows()->complete($this->order([$row]));
+
+        $values = [];
+        foreach ($row->getProductOption()->getExtensionAttributes()->getCustomOptions() as $option) {
+            $values[$option->getOptionId()] = $option->getOptionValue();
+        }
+        self::assertSame(['5' => 'LBH', '6' => ['12']], $values);
+    }
+
+    /**
+     * A row left as posted keeps the posted strings in its buy request.
+     */
+    #[Test]
+    public function aRowLeftAsPostedKeepsThePostedStrings(): void
+    {
+        $this->shaped = [6 => ['12']];
+        $this->owner = static fn (): ?OptionOwner => null;
+        $row = $this->posted(40, 'cushion', ['5' => 'LBH', '6' => '12']);
+
+        $this->rows()->complete($this->order([$row]));
+
+        self::assertSame(['5' => 'LBH', '6' => '12'], (new PostedCustomOptions())->read($row));
+    }
+
+    /**
      * A cushion whose type makes the list above and appends -GOLD.
      */
     private function cushion(): \Magento\Catalog\Model\Product
@@ -370,7 +410,11 @@ class CustomOptionRowsTest extends TestCase
         return new CustomOptionRows(
             new PostedCustomOptions(),
             $owners,
-            new CoreOptionFormatter(new CatalogCustomOptions(), $this->createMock(Simple::class)),
+            new CoreOptionFormatter(
+                new CatalogCustomOptions(),
+                $this->createMock(Simple::class),
+                $this->requestValuesAsPosted($this->shaped),
+            ),
             $storefront,
             $logger,
         );
