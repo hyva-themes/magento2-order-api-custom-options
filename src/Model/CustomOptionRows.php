@@ -9,8 +9,10 @@ declare(strict_types=1);
 
 namespace Hyva\OrderApiCustomOptions\Model;
 
+use Magento\Catalog\Api\Data\ProductCustomOptionInterface;
 use Magento\Sales\Api\Data\OrderInterface;
 use Magento\Sales\Model\Order\Item;
+use Magento\Sales\Model\ResourceModel\Order as OrderResource;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -20,6 +22,11 @@ use Psr\Log\LoggerInterface;
  * Everything is worked out before a row is changed, and a row is changed only when the whole result for it is
  * good. Otherwise the row stays exactly as posted, with the options in its buy request and the product's own
  * sku: an order that was paid is never refused over its custom options.
+ *
+ * A photo posted for a file option is stored by core's own processor before the row is worked out. Core would
+ * store it while saving the row anyway; it then gets the stored facts instead of the image, so it is stored once
+ * whether the row is completed or left as posted. When the order's save commits, the photo is copied to the
+ * order folder, as the checkout does.
  */
 class CustomOptionRows
 {
@@ -31,6 +38,10 @@ class CustomOptionRows
      * @param CoreOptionFormatter $formatter
      * @param StorefrontEnvironment $storefront
      * @param LoggerInterface $logger
+     * @param CatalogCustomOptions $catalogOptions
+     * @param PostedPhoto $postedPhoto
+     * @param PhotoCopy $photoCopy
+     * @param OrderResource $orderResource the order's table, whose save commits the row
      */
     public function __construct(
         private readonly PostedCustomOptions $postedOptions,
@@ -38,6 +49,10 @@ class CustomOptionRows
         private readonly CoreOptionFormatter $formatter,
         private readonly StorefrontEnvironment $storefront,
         private readonly LoggerInterface $logger,
+        private readonly CatalogCustomOptions $catalogOptions,
+        private readonly PostedPhoto $postedPhoto,
+        private readonly PhotoCopy $photoCopy,
+        private readonly OrderResource $orderResource,
     ) {
     }
 
@@ -58,9 +73,18 @@ class CustomOptionRows
                 continue;
             }
             $storeId = (int) ($item->getStoreId() ?: $order->getStoreId());
-            $formatted = $this->formatted($item, $storeId, $requested);
+            $photos = [];
+            $formatted = $this->formatted($item, $storeId, $requested, $photos);
+            if ($photos !== []) {
+                $this->postedOptions->replaceValues($item, $photos);
+            }
             if ($formatted !== null) {
-                $this->write($item, $formatted);
+                $this->write($item, $formatted, $photos);
+            } elseif ($photos !== []) {
+                $this->logger->warning(
+                    'A photo of an order row left as posted: the option does not take it.',
+                    ['sku' => $item->getSku(), 'product_id' => $item->getProductId()],
+                );
             }
         }
     }
@@ -93,21 +117,38 @@ class CustomOptionRows
      * @param Item $item
      * @param int $storeId
      * @param array $requested
+     * @param array $photos filled with option id => the facts of each photo stored, also when the row is left
      * @return FormattedOptions|null null: the row stays as posted
      */
-    private function formatted(Item $item, int $storeId, array $requested): ?FormattedOptions
+    private function formatted(Item $item, int $storeId, array $requested, array &$photos): ?FormattedOptions
     {
         try {
-            return $this->storefront->run($storeId, function () use ($item, $storeId, $requested) {
-                $owner = $this->owners->resolve(
-                    (int) $item->getProductId(),
-                    $storeId,
-                    array_map('intval', array_keys($requested)),
-                );
-                return $owner === null
-                    ? null
-                    : $this->formatter->format($owner, $requested, (float) $item->getQtyOrdered());
-            });
+            return $this->storefront->run(
+                $storeId,
+                function () use ($item, $storeId, $requested, &$photos): ?FormattedOptions {
+                    $owner = $this->owners->resolve(
+                        (int) $item->getProductId(),
+                        $storeId,
+                        array_map('intval', array_keys($requested)),
+                    );
+                    if ($owner === null) {
+                        return null;
+                    }
+                    $fileOptionIds = $this->fileOptionIds($owner, $requested);
+                    if (count($fileOptionIds) > 1) {
+                        return null;
+                    }
+                    foreach ($fileOptionIds as $optionId) {
+                        $image = $this->postedPhoto->postedImage($item, $optionId);
+                        if ($image === null) {
+                            return null;
+                        }
+                        $photos[$optionId] = $this->postedPhoto->store($image);
+                        $requested[$optionId] = $photos[$optionId];
+                    }
+                    return $this->formatter->format($owner, $requested, (float) $item->getQtyOrdered());
+                },
+            );
         } catch (\Throwable $e) {
             $this->logger->warning(
                 'Custom options of an order row left as posted: core could not format them.',
@@ -118,15 +159,37 @@ class CustomOptionRows
     }
 
     /**
+     * Gives the ids of the owner's file options the row names.
+     *
+     * @param OptionOwner $owner
+     * @param array $requested
+     * @return int[]
+     */
+    private function fileOptionIds(OptionOwner $owner, array $requested): array
+    {
+        $ids = [];
+        foreach ($this->catalogOptions->byId($owner->product) as $optionId => $option) {
+            if (array_key_exists($optionId, $requested)
+                && $option->getGroupByType() === ProductCustomOptionInterface::OPTION_GROUP_FILE
+            ) {
+                $ids[] = $optionId;
+            }
+        }
+        return $ids;
+    }
+
+    /**
      * Writes the options list and the sku on the row, and the buy request's values in the checkout's shape.
      *
-     * Every other key of the row's product options stays.
+     * Every other key of the row's product options stays. Each photo is copied to the order folder once the
+     * order's save commits; a save that fails copies nothing.
      *
      * @param Item $item
      * @param FormattedOptions $formatted
+     * @param array $photos option id => facts
      * @return void
      */
-    private function write(Item $item, FormattedOptions $formatted): void
+    private function write(Item $item, FormattedOptions $formatted, array $photos): void
     {
         $productOptions = $item->getProductOptions();
         $productOptions = is_array($productOptions) ? $productOptions : [];
@@ -134,5 +197,12 @@ class CustomOptionRows
         $item->setProductOptions($productOptions);
         $item->setSku($formatted->sku);
         $this->postedOptions->replaceValues($item, $formatted->buyRequestValues);
+        foreach ($photos as $facts) {
+            $this->orderResource->addCommitCallback(function () use ($item, $facts): void {
+                if ($item->getItemId()) {
+                    $this->photoCopy->toOrderFolder($facts);
+                }
+            });
+        }
     }
 }

@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace Hyva\OrderApiCustomOptions\Model;
 
 use Magento\Catalog\Api\Data\CustomOptionInterface;
+use Magento\Framework\Api\Data\ImageContentInterface;
 use Magento\Framework\DataObject;
 use Magento\Sales\Api\Data\OrderItemInterface;
 
@@ -43,6 +44,29 @@ class PostedCustomOptions
                 : $customOption->getOptionValue();
         }
         return $options;
+    }
+
+    /**
+     * Gives the image posted for an option in core's file_info field, when the option was posted as "file".
+     *
+     * @param OrderItemInterface $item
+     * @param int $optionId
+     * @return ImageContentInterface|null
+     */
+    public function fileInfo(OrderItemInterface $item, int $optionId): ?ImageContentInterface
+    {
+        $posted = $item->getProductOption()?->getExtensionAttributes()?->getCustomOptions();
+        foreach (is_array($posted) ? $posted : [] as $customOption) {
+            if (!$customOption instanceof CustomOptionInterface || (int) $customOption->getOptionId() !== $optionId) {
+                continue;
+            }
+            $value = $customOption instanceof DataObject
+                ? $customOption->getData(CustomOptionInterface::OPTION_VALUE)
+                : $customOption->getOptionValue();
+            $image = $customOption->getExtensionAttributes()?->getFileInfo();
+            return $value === 'file' && $image instanceof ImageContentInterface ? $image : null;
+        }
+        return null;
     }
 
     /**

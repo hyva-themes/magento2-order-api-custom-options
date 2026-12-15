@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace Hyva\OrderApiCustomOptions\Test\Unit;
 
 use Hyva\OrderApiCustomOptions\Plugin\CompleteCustomOptionRowsPlugin;
+use Hyva\OrderApiCustomOptions\Plugin\DownloadPhotoOfOrderPlugin;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -38,6 +39,19 @@ class ConfigurationTest extends TestCase
             $areaDi = simplexml_load_file(self::ROOT . '/src/etc/' . $area . '/di.xml');
             self::assertSame([], $areaDi->xpath('//type[@name="Magento\Sales\Api\OrderRepositoryInterface"]'), $area);
         }
+    }
+
+    /**
+     * The photo download answers core's own download route, in the storefront area only.
+     */
+    #[Test]
+    public function thePhotoDownloadAnswersCoresDownloadRouteInTheStorefrontArea(): void
+    {
+        $di = simplexml_load_file(self::ROOT . '/src/etc/frontend/di.xml');
+        $plugins = $di->xpath('//type[@name="Magento\Sales\Controller\Download\DownloadCustomOption"]/plugin');
+
+        self::assertCount(1, $plugins);
+        self::assertSame(DownloadPhotoOfOrderPlugin::class, (string) $plugins[0]['type']);
     }
 
     /**

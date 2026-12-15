@@ -101,7 +101,12 @@ class CoreOptionFormatterTest extends TestCase
         $simple = $this->coreType([self::entry(5, 'Wrapping', 'Paper', 'drop_down')], '-WRAP');
         $product = $this->product(170, 'set', $typeId, [$this->option(5, 'select', [9])], $ownType);
 
-        $result = (new CoreOptionFormatter(new CatalogCustomOptions(), $simple, $this->requestValuesAsPosted()))
+        $result = (new CoreOptionFormatter(
+            new CatalogCustomOptions(),
+            $simple,
+            $this->requestValuesAsPosted(),
+            $this->photoEntries(),
+        ))
             ->format(new OptionOwner($product, 'set'), ['5' => '9'], 1.0);
 
         self::assertSame('set-WRAP', $result->sku);
@@ -118,7 +123,12 @@ class CoreOptionFormatterTest extends TestCase
         $simple->expects(self::never())->method('prepareForCartAdvanced');
         $product = $this->product(41, 'voucher', 'virtual', [$this->option(5, 'text')], $own);
 
-        $result = (new CoreOptionFormatter(new CatalogCustomOptions(), $simple, $this->requestValuesAsPosted()))
+        $result = (new CoreOptionFormatter(
+            new CatalogCustomOptions(),
+            $simple,
+            $this->requestValuesAsPosted(),
+            $this->photoEntries(),
+        ))
             ->format(new OptionOwner($product, 'voucher'), ['5' => 'Ann'], 1.0);
 
         self::assertSame('voucher-N', $result->sku);
@@ -240,6 +250,45 @@ class CoreOptionFormatterTest extends TestCase
             1.0,
         ));
         self::assertSame([], $this->typeCalls);
+    }
+
+    /**
+     * A stored photo goes to core as its facts, and its entry is the photo entry's.
+     */
+    #[Test]
+    public function aStoredPhotoGoesToCoreAsItsFactsAndGetsThePhotoEntry(): void
+    {
+        $facts = ['type' => 'image/png', 'title' => 'art.png', 'secret_key' => 'd83f5bc5ef5207a50ed3'];
+        $type = $this->coreType(
+            [self::entry(5, 'Title', 'A'), self::entry(9, 'Artwork', 'core\'s link', 'file')],
+            '-ART',
+        );
+        $product = $this->product(43, 'print', 'simple', [$this->option(5, 'text'), $this->option(9, 'file')], $type);
+
+        $result = $this->formatter()->format(new OptionOwner($product, 'print'), ['5' => 'A', '9' => $facts], 1.0);
+
+        self::assertSame([5 => 'A', 9 => $facts], $this->typeCalls[0][1]['options']);
+        self::assertSame('photo art.png', $result->options[1]['value']);
+        self::assertSame('Artwork', $result->options[1]['label']);
+        self::assertSame('print-ART', $result->sku);
+        self::assertSame([], $result->buyRequestValues);
+    }
+
+    /**
+     * A photo core's file type did not take leaves the row as posted.
+     */
+    #[Test]
+    public function aPhotoCoreDidNotTakeLeavesTheRowAsPosted(): void
+    {
+        $facts = ['type' => 'image/png', 'title' => 'huge.png', 'secret_key' => 'd83f5bc5ef5207a50ed3'];
+        $type = $this->coreType([self::entry(5, 'Title', 'A')]);
+        $product = $this->product(43, 'print', 'simple', [$this->option(5, 'text'), $this->option(9, 'file')], $type);
+
+        self::assertNull($this->formatter()->format(
+            new OptionOwner($product, 'print'),
+            ['5' => 'A', '9' => $facts],
+            1.0,
+        ));
     }
 
     /**
@@ -403,6 +452,7 @@ class CoreOptionFormatterTest extends TestCase
             new CatalogCustomOptions(),
             $this->createMock(Simple::class),
             $this->requestValuesAsPosted(),
+            $this->photoEntries(),
         );
     }
 }

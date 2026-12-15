@@ -65,7 +65,7 @@ What `option_value` holds, per option type:
 | Date | `2026-12-24 00:00:00` |
 | Date & Time | `2026-12-24 14:30:00`, in 24-hour time |
 | Time | `2026-12-15 14:30:00`: the day of the sale and the time, as the checkout stores it |
-| File | not formatted yet; see below |
+| File | `file`, with the photo in `extension_attributes.file_info`; see [Photos](#photos) |
 
 A date or time is sent the way Magento stores it after the checkout: `Y-m-d H:i:s`. The store's time format (12-hour or 24-hour) only changes the storefront's input, not the stored value.
 
@@ -94,6 +94,30 @@ For the post above, with Embossing value 12 "Gold foil" (sku `GOLD`), Extras val
 
 The options list is in the order of the product's options, as at checkout. The buy request keeps the options in the checkout's shape too: a Checkbox or Multiple Select as a list of value ids, and a date or time as the fields the product page's drop-downs post, with the stored value as `date_internal`. The titles are the store view's own. A date is shown in the store view's locale: "24 dec 2026" in a Dutch store view.
 
+### Photos
+
+A File option can take a photo. Send it in Magento's own field for a file on a custom option:
+
+```json
+{"option_id": "9", "option_value": "file",
+ "extension_attributes": {"file_info": {
+   "base64_encoded_data": "iVBORw0KGgo...", "type": "image/png", "name": "artwork.png"}}}
+```
+
+- Only images: JPEG, PNG or GIF, with `type` saying what the bytes are. Magento refuses the whole order, before this module runs, for anything else, and for an image whose `type` is wrong. Check this before you post.
+- Check the option's own rules before you post too: its allowed extensions and its largest width and height. A photo that breaks them doesn't refuse the order, but the row is left as posted (see below).
+- One photo per row.
+
+Magento stores the photo under `pub/media/custom_options/quote`. The module then does what the checkout does with an uploaded file:
+
+1. Magento's own file option checks the photo against the option's rules, as it does when an order is reordered.
+2. Magento's own file option writes the options list entry: the file's facts as the stored value (type, title, quote and order path, size, width, height and the secret key), the link and the size as the shown value, and the option's sku part.
+3. When the order's save commits, Magento's own copy puts the file in `pub/media/custom_options/order`, as the checkout does when the cart becomes an order. A save that fails copies nothing. The copy in the quote folder stays, as it does when Magento stores the photo without this module.
+
+The checkout's link to the file names the cart's item option (`sales/download/downloadCustomOption/id/<id>/key/<key>`). An order placed through the API has no cart, so that link would lead nowhere. The photo's link names the stored file instead: `sales/download/downloadCustomOption/key/<key>/order_file/<path>`. It is the same route, opened from the admin's order view and the customer's account. The module's plugin on Magento's download answers it: it serves a file of `custom_options/order` whose content gives the secret key, the same proof Magento asks for its own links. A link with an id goes to Magento as before.
+
+On Magento 2.4.8, Magento's file processor gives a photo the quote folder as its order path too. The module gives it the order folder, as Magento 2.4.9 and the storefront do.
+
 ### Configurable products
 
 On a checkout order, a configurable product is two rows: the configurable with the custom options, and the chosen child under it. A client that posts the child alone, as one simple row with the child's id and sku, can send the configurable's custom options on it. The module then formats them through the configurable: the row gets the options list of the configurable's checkout row, and the child's sku with the options' parts.
@@ -116,7 +140,8 @@ The module never refuses an order over its custom options. It works out the whol
 | A Drop-down, Radio, Checkbox or Multiple Select value the product no longer holds | The option is left out of the list and the sku; the rest is written. It stays in the buy request. |
 | No option of the row left after that | The row as posted. |
 | A date or time Magento can't read | The row as posted. |
-| A File option | The row as posted. |
+| A photo the option doesn't take: an extension it doesn't allow, or wider or higher than its limit | The row as posted, the photo stored once, and a warning in the log. |
+| A File option posted without `file` and `file_info`, or two File options on one row | The row as posted; Magento stores what it gets. |
 | A product the catalog no longer holds | The row as posted. |
 | The child of a configurable, when it has several configurables, or its configurable doesn't hold every option | The row as posted. |
 | Anything else Magento's option code throws | The row as posted, and a warning in the log with the sku. |
@@ -154,7 +179,7 @@ The module lets Magento's own code make the list and the sku. Where it does some
 - **The buy request's shape.** Magento's order API keeps every posted value as a string. The module gives the buy request the checkout's shape: a list option through core's own `Select::prepareOptionValueForRequest`, and a date or time as the storefront's drop-downs post it (month, day and year in the store view's field order, then hour, minute and, in a 12-hour store, the day part), with `date_internal` as core's date option adds it. It does this through the posted options core builds the buy request from, so only when the whole row is completed. A row left as posted keeps the posted strings.
 - **A configurable sold as its child** is formatted through its configurable, see [Configurable products](#configurable-products).
 - **A dynamic bundle's selection skus** aren't appended, see [Bundles](#bundles).
-- **File options** aren't formatted yet. On the checkout, a file is uploaded to the cart first and its row links to a download that reads the cart. An order created through the API has no cart, so this needs its own transport.
+- **A photo's link** names the stored file instead of the cart's item option, see [Photos](#photos).
 
 ### What still differs from a checkout row
 
@@ -169,6 +194,8 @@ The integration tests compare a row posted through the API with the checkout's r
 | `product_options` | `giftcard_lifetime`, `giftcard_is_redeemable`, `giftcard_email_template`, `giftcard_type` | Adobe Commerce only. `Magento_GiftCard` writes them on every row the checkout converts from a cart, in its plugin `append_gift_card_data_to_order` (`Magento\GiftCard\Model\Plugin\QuoteItem::afterConvert` on `Magento\Quote\Model\Quote\Item\ToOrderItem`). An order placed through the API has no cart to convert. |
 | `info_buyRequest` | `uenc`, `product`, `item`, `related_product`, `selected_configurable_option` | fields of the storefront's product form |
 | `info_buyRequest` | `super_attribute` | a configurable sold as its child carries no configurable attributes |
+| `product_options.options`, `info_buyRequest` | a photo's `quote_path`, `order_path` and `fullpath` | each stored copy of a photo gets a name of its own |
+| `product_options.options` | a photo's link (`url` in the stored value, the link in the shown value) | the checkout's names its cart item option; the posted row's names its stored file |
 | `info_buyRequest` | `options` of a date or time, where the store view enters dates in a calendar (`catalog/custom_options/use_calendar`) | the calendar posts the date as the browser's date picker writes it, which the stored value doesn't say; the posted value is kept |
 | `info_buyRequest` | `qty` | a number at checkout, the ordered quantity Magento rebuilds through the API |
 
@@ -181,6 +208,10 @@ The completion is a `beforeSave` plugin on `Magento\Sales\Api\OrderRepositoryInt
 - after a module that answers a repeated request with the order it already placed, using an around plugin at 10 or lower;
 - after `hyva-themes/magento2-order-api-bundles` links a bundle's rows at 12. That module finds a bundle row by its sku, so the sku is changed after it;
 - after sortOrder 13, which another module of ours uses.
+
+The Hyvä POS module relies on this position: it checks it in its own tests and reports the installed version of this module to the register.
+
+An `around` plugin on `Magento\Sales\Controller\Download\DownloadCustomOption::execute`, in the `frontend` area, answers a photo's link (see [Photos](#photos)).
 
 For an order posted back (see [Post a stored order back](#post-a-stored-order-back)), a `before` plugin on `Magento\Sales\Model\ResourceModel\Order\Relation::processRelation` restores the stored product options, in the `webapi_rest` and `webapi_soap` areas only. It does nothing where Magento's own plugin for this exists (2.4.9 and higher), or where `Hyva_OrderApiBundles` is enabled and has the same plugin.
 
@@ -210,6 +241,7 @@ What they do:
 
 - They make products of their own with custom options, sell each once through Magento's checkout and once through the order API, and compare the two rows column by column and in their product options. The checkout order is placed by `tests/integration/storefront-checkout.php`, started as a process of its own in the frontend area, so the product page's form is read by the storefront's own classes. In the REST area Magento reads dates and times with its Web API class, which takes another form.
 - They post orders through Magento's own request handling and the order repository, read them back the way `GET /V1/orders/{id}` does, post them back, and invoice them.
+- The photo cases place the checkout order through Magento's Web API cart (POST /V1/carts/mine/items with `file_info`), the way a headless storefront uploads a file. A command line process can't make the storefront's multipart upload.
 - They place the checkout orders as the customer `custom-options-proof@example.com`, made on the first run and kept. With Magento Inventory, each product gets its stock on the first source of the website's stock and nowhere else, and the stock index is rebuilt for it (in full after a bundle or configurable is made).
 - They switch on flat rate shipping and Check / Money order, and change the time format and a store view's locale for single cases. All of it is put back after each case.
 - They delete their products after the run. The orders stay in the store, under `custom-options-proof@example.com`.

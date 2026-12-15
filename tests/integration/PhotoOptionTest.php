@@ -1,0 +1,402 @@
+<?php
+/**
+ * Hyvä Themes - https://hyva.io
+ * Copyright © Hyvä Themes 2020-present. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+declare(strict_types=1);
+
+namespace Hyva\OrderApiCustomOptions\Test\Integration;
+
+use Hyva\OrderApiCustomOptions\Model\PhotoDownload;
+use Hyva\OrderApiCustomOptions\Model\PhotoEntry;
+use Hyva\OrderApiCustomOptions\Plugin\DownloadPhotoOfOrderPlugin;
+use Magento\Catalog\Model\Product\Option\Type\File;
+use Magento\Framework\App\Filesystem\DirectoryList;
+use Magento\Framework\App\RequestInterface;
+use Magento\Framework\App\ResponseInterface;
+use Magento\Framework\Controller\Result\Forward;
+use Magento\Framework\Controller\Result\ForwardFactory;
+use Magento\Framework\Filesystem;
+use Magento\Framework\Filesystem\Directory\WriteInterface;
+use Magento\Sales\Controller\Download\DownloadCustomOption;
+
+/**
+ * A photo for a file option, posted in core's own field: the row equals the row of Magento's checkout with the
+ * same photo, the file is copied to the order folder, and the admin's link serves it. A photo the option does
+ * not take leaves the row as posted, the photo stored once.
+ *
+ * The checkout order adds the photo through Magento's Web API cart (POST /V1/carts/mine/items with file_info),
+ * the way a headless storefront uploads a file, then places the order through checkout's own calls. The
+ * storefront's own upload is a multipart form post, which a process of the command line cannot make.
+ */
+class PhotoOptionTest extends CustomOptionsStoreCase
+{
+    /**
+     * Each stored copy of a photo gets a name of its own, and the link names how each order finds its copy.
+     */
+    private const PHOTO_DIFFERENCES = [
+        'quote_path' => 'each stored copy of a photo gets a name of its own in the quote folder',
+        'order_path' => 'each stored copy of a photo gets a name of its own in the order folder',
+        'fullpath' => 'each stored copy of a photo gets a name of its own in the quote folder',
+        'url' => 'the checkout\'s link names its cart item option; the posted row\'s names its stored file',
+        'value' => 'the link in the shown value, as above',
+        'key order' => 'Magento 2.4.8\'s Web API cart keeps its file processor\'s order of the facts; the storefront\'s'
+            . ' upload, and the module, keep the upload\'s order',
+    ];
+
+    /**
+     * Ends a case: removes the photos it stored.
+     */
+    protected function tearDown(): void
+    {
+        foreach ($this->storedPhotos() as $path) {
+            $this->media()->delete($path);
+        }
+        parent::tearDown();
+    }
+
+    /**
+     * A posted photo equals the checkout's row with the same photo, apart from its stored copy's names and link.
+     */
+    public function testAPostedPhotoEqualsTheCheckoutsRow(): void
+    {
+        ['product' => $product, 'options' => $o] = $this->photoPrint('Photo print', 'png, jpg, jpeg', 2000);
+        $posted = [
+            ['option_id' => (string) $o['Title']['id'], 'option_value' => 'Dawn'],
+            $this->photoOption($o['Artwork']['id'], 'art'),
+        ];
+        $checkoutId = (new StorefrontCheckout(self::$objectManager))->placeThroughCartApi(
+            $this->storeId(),
+            $this->customerId(),
+            [['sku' => $product['sku'], 'qty' => 1,
+                'product_option' => ['extension_attributes' => ['custom_options' => $posted]]]],
+        );
+        $this->forgetLoadedOrders();
+        $checkoutRow = $this->topRows($checkoutId)[0];
+        $item = $this->itemLike($checkoutRow);
+        $item['product_option'] = ['extension_attributes' => ['custom_options' => $posted]];
+
+        $postedRow = $this->topRows($this->post([$item]))[0];
+
+        $this->expect('the checkout wrote the photo', 2, count($this->options($checkoutRow)['options'] ?? []));
+        $this->expectSameRow('photo', $this->withoutCopyNames($checkoutRow), $this->withoutCopyNames($postedRow));
+        $facts = json_decode((string) ($this->photoEntry($postedRow)['option_value'] ?? ''), true) ?: [];
+        $this->expect(
+            'the order folder holds the copy',
+            true,
+            $this->media()->isFile((string) ($facts['order_path'] ?? '')),
+        );
+        $this->expect(
+            'the quote folder holds the photo',
+            true,
+            $this->media()->isFile((string) ($facts['quote_path'] ?? '')),
+        );
+        self::assertSame([], $this->differences, implode("\n", $this->differences));
+    }
+
+    /**
+     * The admin's link of the photo is answered by core's download with the stored file.
+     */
+    public function testTheAdminsLinkServesThePhoto(): void
+    {
+        ['product' => $product, 'options' => $o] = $this->photoPrint('Photo download', 'png, jpg, jpeg', 2000);
+        $row = $this->topRows($this->post([$this->plainItem($product, [], 10.0) + ['product_option' => [
+            'extension_attributes' => ['custom_options' => [$this->photoOption($o['Artwork']['id'], 'download')]],
+        ]]]))[0];
+        $entry = $this->photoEntry($row);
+
+        $link = self::$objectManager->create(File::class)->getCustomizedView($entry);
+        preg_match('#href="([^"]+)"#', $link, $href);
+        $params = $this->linkParams((string) ($href[1] ?? ''));
+        $response = $this->downloadThrough($params);
+
+        $this->expect('the link is core\'s download', true, str_contains($link, 'sales/download/downloadCustomOption'));
+        $this->expect('the link names the stored file', true, isset($params[PhotoEntry::FILE_PARAM], $params['key']));
+        $this->expect('the download answers with the file', true, $response instanceof ResponseInterface);
+        $tampered = $this->downloadThrough(['key' => str_repeat('a', 20)] + $params);
+        $this->expect('a wrong key is answered as no page', true, $tampered instanceof Forward);
+        self::assertSame([], $this->differences, implode("\n", $this->differences));
+    }
+
+    /**
+     * A photo over the option's size leaves the row as posted, stored once.
+     */
+    public function testAPhotoOverTheOptionsSizeLeavesTheRowAsPosted(): void
+    {
+        ['product' => $product, 'options' => $o] = $this->photoPrint('Photo small', 'png, jpg, jpeg', 20);
+
+        $this->expectPhotoLeftAsPosted($product, (int) $o['Artwork']['id'], 'small');
+    }
+
+    /**
+     * A photo of an extension the option does not allow leaves the row as posted, stored once.
+     */
+    public function testAPhotoOfAnExtensionTheOptionDoesNotAllowLeavesTheRowAsPosted(): void
+    {
+        ['product' => $product, 'options' => $o] = $this->photoPrint('Photo pdf only', 'pdf, jpg', 2000);
+
+        $this->expectPhotoLeftAsPosted($product, (int) $o['Artwork']['id'], 'extension');
+    }
+
+    /**
+     * An order read over the API and posted back keeps its photo's entry and sku, and stores no photo again.
+     */
+    public function testAnOrderPostedBackKeepsItsPhotoAndStoresNoCopy(): void
+    {
+        ['product' => $product, 'options' => $o] = $this->photoPrint('Photo repost', 'png, jpg, jpeg', 2000);
+        $orderId = $this->post([$this->plainItem($product, [], 10.0) + ['product_option' => [
+            'extension_attributes' => ['custom_options' => [$this->photoOption($o['Artwork']['id'], 'repost')]],
+        ]]]);
+        $before = $this->allRows($orderId)[0];
+        $photos = $this->storedPhotos();
+
+        $this->expect(
+            'posted back: refused with',
+            '',
+            $this->refusal(fn () => $this->postBody($this->readOverTheApi($orderId))),
+        );
+
+        $after = $this->allRows($orderId)[0];
+        $this->expect('posted back: the sku', (string) $before['sku'], (string) $after['sku']);
+        $this->expect(
+            'posted back: the options list',
+            $this->options($before)['options'] ?? null,
+            $this->options($after)['options'] ?? null,
+        );
+        $this->expect('posted back: no photo stored again', $photos, $this->storedPhotos());
+        self::assertSame([], $this->differences, implode("\n", $this->differences));
+    }
+
+    /**
+     * Posts a photo the option does not take and expects the row as core's order API stores it.
+     *
+     * @param array $product
+     * @param int $optionId
+     * @param string $name
+     */
+    private function expectPhotoLeftAsPosted(array $product, int $optionId, string $name): void
+    {
+        $row = $this->topRows($this->post([$this->plainItem($product, [], 10.0) + ['product_option' => [
+            'extension_attributes' => ['custom_options' => [$this->photoOption($optionId, $name)]],
+        ]]]))[0];
+
+        $options = $this->options($row);
+        $this->expect('no options list', false, array_key_exists('options', $options));
+        $this->expect('the product\'s own sku', $product['sku'], (string) $row['sku']);
+        $stored = $options['info_buyRequest']['options'][$optionId] ?? null;
+        $this->expect(
+            'the buy request keeps the stored photo',
+            true,
+            is_array($stored) && isset($stored['secret_key']),
+        );
+        $copies = array_filter($this->storedPhotos(), static fn (string $path): bool => str_contains($path, $name));
+        $this->expect('the photo is stored once', 1, count($copies));
+        self::assertSame([], $this->differences, implode("\n", $this->differences));
+    }
+
+    /**
+     * A print with a title and a photo option of the given extensions and largest side.
+     *
+     * @param string $name
+     * @param string $extensions
+     * @param int $largestSide pixels, for both width and height
+     * @return array
+     */
+    private function photoPrint(string $name, string $extensions, int $largestSide): array
+    {
+        $product = $this->simpleWithOptions($name, [
+            ['title' => 'Title', 'type' => 'field', 'price' => 0.00],
+            ['title' => 'Artwork', 'type' => 'file', 'price' => 3.00, 'sku' => 'ART', 'file_extension' => $extensions],
+        ], 'simple', 15.0);
+        $options = $this->readOptions($product['sku']);
+        $this->connection()->update(
+            $this->table('catalog_product_option'),
+            ['image_size_x' => $largestSide, 'image_size_y' => $largestSide],
+            ['option_id = ?' => $options['Artwork']['id']],
+        );
+        $this->connection()->update(
+            $this->table('catalog_product_option'),
+            ['file_extension' => $extensions],
+            ['option_id = ?' => $options['Artwork']['id']],
+        );
+        return ['product' => $product, 'options' => $options];
+    }
+
+    /**
+     * The photo option as a client posts it: option_value "file" and the image in file_info.
+     *
+     * @param int $optionId
+     * @param string $name part of the file's name, after the run's stamp
+     * @return array
+     */
+    private function photoOption(int $optionId, string $name): array
+    {
+        return [
+            'option_id' => (string) $optionId,
+            'option_value' => 'file',
+            'extension_attributes' => ['file_info' => [
+                'base64_encoded_data' => base64_encode($this->png()),
+                'type' => 'image/png',
+                'name' => 'photo-' . self::$stamp . '-' . $name . '.png',
+            ]],
+        ];
+    }
+
+    /**
+     * A PNG of 40 by 30 pixels.
+     *
+     * @return string
+     */
+    private function png(): string
+    {
+        $image = imagecreatetruecolor(40, 30);
+        imagefill($image, 0, 0, imagecolorallocate($image, 226, 61, 0));
+        ob_start();
+        imagepng($image);
+        return (string) ob_get_clean();
+    }
+
+    /**
+     * The photo's entry of a row.
+     *
+     * @param array $row
+     * @return array
+     */
+    private function photoEntry(array $row): array
+    {
+        foreach ($this->options($row)['options'] ?? [] as $entry) {
+            if (($entry['option_type'] ?? '') === 'file') {
+                return $entry;
+            }
+        }
+        return [];
+    }
+
+    /**
+     * The row with each photo's copy names and link replaced by a mark; what was replaced is noted.
+     *
+     * @param array $row
+     * @return array
+     */
+    private function withoutCopyNames(array $row): array
+    {
+        $options = $this->options($row);
+        foreach ($options['options'] ?? [] as $index => $entry) {
+            if (($entry['option_type'] ?? '') !== 'file') {
+                continue;
+            }
+            $facts = json_decode((string) $entry['option_value'], true) ?: [];
+            $options['options'][$index]['option_value'] = json_encode($this->marked($facts));
+            $options['options'][$index]['value'] = preg_replace(
+                '#href="[^"]*"#',
+                'href="(link)"',
+                (string) $entry['value'],
+            );
+            $optionId = $entry['option_id'];
+            if (is_array($options['info_buyRequest']['options'][$optionId] ?? null)) {
+                $options['info_buyRequest']['options'][$optionId] = $this->marked(
+                    $options['info_buyRequest']['options'][$optionId],
+                );
+            }
+        }
+        foreach (self::PHOTO_DIFFERENCES as $what => $why) {
+            $this->note('photo', sprintf('%s marked, expected to differ: %s', $what, $why));
+        }
+        $row['product_options'] = json_encode($options);
+        return $row;
+    }
+
+    /**
+     * The facts with the copy's names and the link marked, in the order of their keys.
+     *
+     * @param array $facts
+     * @return array
+     */
+    private function marked(array $facts): array
+    {
+        foreach (['quote_path', 'order_path', 'fullpath', 'url'] as $key) {
+            if (array_key_exists($key, $facts)) {
+                $facts[$key] = '(' . $key . ')';
+            }
+        }
+        ksort($facts);
+        return $facts;
+    }
+
+    /**
+     * The parameters of a link of core's download route.
+     *
+     * @param string $link
+     * @return array
+     */
+    private function linkParams(string $link): array
+    {
+        $path = (string) parse_url($link, PHP_URL_PATH);
+        $parts = array_values(array_filter(explode(
+            '/',
+            substr($path, (int) strpos($path, 'downloadCustomOption') + 20),
+        )));
+        $params = [];
+        $count = count($parts);
+        for ($i = 0; $i + 1 < $count; $i += 2) {
+            $params[$parts[$i]] = urldecode($parts[$i + 1]);
+        }
+        return $params;
+    }
+
+    /**
+     * Calls core's download as the storefront does, with the module's plugin in front of it.
+     *
+     * @param array $params
+     * @return mixed
+     */
+    private function downloadThrough(array $params): mixed
+    {
+        $request = $this->createMock(RequestInterface::class);
+        $request->method('getParam')->willReturnCallback(
+            static fn (string $name, $default = null) => $params[$name] ?? $default,
+        );
+        $controller = $this->createMock(DownloadCustomOption::class);
+        $controller->method('getRequest')->willReturn($request);
+        $plugin = new DownloadPhotoOfOrderPlugin(
+            self::$objectManager->get(PhotoDownload::class),
+            self::$objectManager->get(ForwardFactory::class),
+        );
+        return $plugin->aroundExecute($controller, static fn () => null);
+    }
+
+    /**
+     * The photos of this run under media/custom_options.
+     *
+     * @return string[]
+     */
+    private function storedPhotos(): array
+    {
+        $media = $this->media();
+        $found = [];
+        foreach (['custom_options/quote', 'custom_options/order'] as $folder) {
+            if (!$media->isDirectory($folder)) {
+                continue;
+            }
+            foreach ($media->readRecursively($folder) as $path) {
+                if (str_contains($path, 'photo-' . self::$stamp) && $media->isFile($path)) {
+                    $found[] = $path;
+                }
+            }
+        }
+        sort($found);
+        return $found;
+    }
+
+    /**
+     * The media folder.
+     *
+     * @return WriteInterface
+     */
+    private function media(): WriteInterface
+    {
+        return self::$objectManager->get(Filesystem::class)->getDirectoryWrite(DirectoryList::MEDIA);
+    }
+}

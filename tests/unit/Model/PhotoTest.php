@@ -1,0 +1,330 @@
+<?php
+/**
+ * Hyvä Themes - https://hyva.io
+ * Copyright © Hyvä Themes 2020-present. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+declare(strict_types=1);
+
+namespace Hyva\OrderApiCustomOptions\Test\Unit\Model;
+
+use Hyva\OrderApiCustomOptions\Model\PhotoCopy;
+use Hyva\OrderApiCustomOptions\Model\PhotoDownload;
+use Hyva\OrderApiCustomOptions\Model\PhotoEntry;
+use Hyva\OrderApiCustomOptions\Model\PostedCustomOptions;
+use Hyva\OrderApiCustomOptions\Model\PostedPhoto;
+use Hyva\OrderApiCustomOptions\Plugin\DownloadPhotoOfOrderPlugin;
+use Magento\Catalog\Api\Data\CustomOptionExtensionInterface;
+use Magento\Catalog\Api\Data\CustomOptionInterface;
+use Magento\Catalog\Api\Data\ProductOptionExtensionInterface;
+use Magento\Catalog\Api\Data\ProductOptionInterface;
+use Magento\Catalog\Model\Product;
+use Magento\Catalog\Model\Product\Option;
+use Magento\Catalog\Model\Product\Option\Type\Factory as OptionTypeFactory;
+use Magento\Catalog\Model\Product\Option\Type\File;
+use Magento\Catalog\Model\Webapi\Product\Option\Type\File\Processor;
+use Magento\Framework\Api\Data\ImageContentInterface;
+use Magento\Framework\App\RequestInterface;
+use Magento\Framework\App\ResponseInterface;
+use Magento\Framework\Controller\Result\Forward;
+use Magento\Framework\Controller\Result\ForwardFactory;
+use Magento\Framework\File\Mime;
+use Magento\Framework\Filesystem;
+use Magento\Framework\Filesystem\Directory\ReadInterface;
+use Magento\Framework\Filesystem\Io\File as IoFile;
+use Magento\Framework\Serialize\Serializer\Json;
+use Magento\Framework\Url\Decoder;
+use Magento\Framework\Url\Encoder;
+use Magento\Framework\UrlInterface;
+use Magento\Sales\Controller\Download\DownloadCustomOption;
+use Magento\Sales\Model\Download;
+use Magento\Sales\Model\Order\Item;
+use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * A photo posted for a file option: stored by core's processor, its entry made by core's file type with a link
+ * that needs no cart, copied to the order folder by core, and served by core's download through that link.
+ */
+class PhotoTest extends TestCase
+{
+    private const CONTENT = 'png bytes';
+
+    /**
+     * Core's facts come in the storefront's order, with the order path in the order folder on 2.4.8 too.
+     */
+    #[Test]
+    public function coresFactsComeInTheStorefrontsOrderWithTheOrderPathInTheOrderFolder(): void
+    {
+        $processor = $this->createMock(Processor::class);
+        $processor->method('processFileContent')->willReturn([
+            'type' => 'image/png', 'title' => 'art.png', 'fullpath' => '/m/custom_options/quote/a/r/art.png',
+            'quote_path' => 'custom_options/quote/a/r/art.png', 'order_path' => 'custom_options/quote/a/r/art.png',
+            'size' => 122, 'width' => 40, 'height' => 30, 'secret_key' => 'd83f5bc5ef5207a50ed3',
+        ]);
+
+        $facts = (new PostedPhoto(
+            $processor,
+            new PostedCustomOptions(),
+        ))->store($this->createMock(ImageContentInterface::class));
+
+        self::assertSame(
+            ['type', 'title', 'quote_path', 'order_path', 'fullpath', 'size', 'width', 'height', 'secret_key'],
+            array_keys($facts),
+        );
+        self::assertSame('custom_options/order/a/r/art.png', $facts['order_path']);
+        self::assertSame('custom_options/quote/a/r/art.png', $facts['quote_path']);
+    }
+
+    /**
+     * Only an option posted as "file" with a file_info carries an image.
+     */
+    #[Test]
+    public function onlyAnOptionPostedAsFileWithAFileInfoCarriesAnImage(): void
+    {
+        $image = $this->createMock(ImageContentInterface::class);
+        $row = $this->row([['9', 'file', $image], ['10', 'art.png', $image], ['11', 'file', null]]);
+        $posted = new PostedCustomOptions();
+
+        self::assertSame($image, $posted->fileInfo($row, 9));
+        self::assertNull($posted->fileInfo($row, 10));
+        self::assertNull($posted->fileInfo($row, 11));
+        self::assertNull($posted->fileInfo($row, 12));
+    }
+
+    /**
+     * Core's file type makes the entry, with a link naming the stored file and its key.
+     */
+    #[Test]
+    public function coresFileTypeMakesTheEntryWithALinkNamingTheFile(): void
+    {
+        $facts = ['type' => 'image/png', 'title' => 'art.png', 'order_path' => 'custom_options/order/a/r/art.png',
+            'secret_key' => 'd83f5bc5ef5207a50ed3'];
+        $file = $this->getMockBuilder(File::class)->disableOriginalConstructor()
+            ->onlyMethods(['getFormattedOptionValue', 'getPrintableOptionValue'])->getMock();
+        $file->method('getFormattedOptionValue')->willReturnCallback(function (string $stored) use ($file): string {
+            $value = json_decode($stored, true) + ['url' => ['params' => $file->getCustomOptionUrlParams()]];
+            $file->getConfigurationItemOption()->setData('value', json_encode($value));
+            return '<a href="link">art.png</a> 40 x 30 px.';
+        });
+        $file->method('getPrintableOptionValue')->willReturn('art.png 40 x 30 px.');
+        $option = $this->getMockBuilder(Option::class)->disableOriginalConstructor()
+            ->onlyMethods(['groupFactory'])->getMock();
+        $option->setData('type', 'file');
+        $option->method('groupFactory')->with('file')->willReturn($file);
+        $core = ['label' => 'Artwork', 'value' => 'core', 'print_value' => 'core', 'option_id' => '9',
+            'option_type' => 'file', 'option_value' => 'core', 'custom_view' => true];
+
+        $entry = (new PhotoEntry(new Json(), new Encoder()))->entry($option, $this->product(), $facts, $core);
+
+        self::assertSame(array_keys($core), array_keys($entry));
+        self::assertSame('<a href="link">art.png</a> 40 x 30 px.', $entry['value']);
+        self::assertSame('art.png 40 x 30 px.', $entry['print_value']);
+        $params = json_decode($entry['option_value'], true)['url']['params'];
+        self::assertSame('d83f5bc5ef5207a50ed3', $params['key']);
+        self::assertSame('custom_options/order/a/r/art.png', $this->decoder()->decode($params['order_file']));
+        self::assertDoesNotMatchRegularExpression('#[/+=]#', $params['order_file'], 'a link parameter can carry it');
+    }
+
+    /**
+     * Core's own copy runs on the stored facts.
+     */
+    #[Test]
+    public function coresCopyRunsOnTheStoredFacts(): void
+    {
+        $facts = [
+            'quote_path' => 'custom_options/quote/a/r/art.png',
+            'order_path' => 'custom_options/order/a/r/art.png',
+        ];
+        $file = $this->getMockBuilder(File::class)->disableOriginalConstructor()
+            ->onlyMethods(['copyQuoteToOrder'])->getMock();
+        $file->expects(self::once())->method('copyQuoteToOrder')->willReturnCallback(function () use ($file, $facts) {
+            self::assertSame($facts, json_decode($file->getConfigurationItemOption()->getData('value'), true));
+            return $file;
+        });
+        $factory = $this->createMock(OptionTypeFactory::class);
+        $factory->method('create')->with(File::class)->willReturn($file);
+
+        (new PhotoCopy($factory, new Json()))->toOrderFolder($facts);
+    }
+
+    /**
+     * The download serves a file of the order folder whose content gives the key.
+     */
+    #[Test]
+    public function theDownloadServesAFileOfTheOrderFolderWhoseContentGivesTheKey(): void
+    {
+        $path = 'custom_options/order/a/r/art.png';
+        $response = $this->createMock(ResponseInterface::class);
+        $download = $this->createMock(Download::class);
+        $download->expects(self::once())->method('createResponse')->with([
+            'order_path' => $path, 'quote_path' => $path, 'title' => 'art.png', 'type' => 'image/png',
+        ])->willReturn($response);
+
+        $served = $this->download($download, [$path])->response($this->encoded($path), $this->key());
+
+        self::assertSame($response, $served);
+    }
+
+    /**
+     * The download refuses a wrong key, another folder and a way out of the folder.
+     */
+    #[Test]
+    public function theDownloadRefusesAWrongKeyAnotherFolderAndAWayOut(): void
+    {
+        $download = $this->createMock(Download::class);
+        $download->expects(self::never())->method('createResponse');
+        $files = ['custom_options/order/a/r/art.png', 'custom_options/quote/a/r/art.png', 'app/etc/env.php'];
+        $photos = $this->download($download, $files);
+
+        self::assertNull($photos->response($this->encoded($files[0]), 'aaaaaaaaaaaaaaaaaaaa'));
+        self::assertNull($photos->response($this->encoded($files[1]), $this->key()));
+        self::assertNull($photos->response($this->encoded('custom_options/order/../../app/etc/env.php'), $this->key()));
+        self::assertNull($photos->response($this->encoded('custom_options/order/a/r/none.png'), $this->key()));
+        self::assertNull($photos->response('%%%', $this->key()));
+    }
+
+    /**
+     * The plugin answers a photo link and leaves every other link to core.
+     */
+    #[Test]
+    public function thePluginAnswersAPhotoLinkAndLeavesEveryOtherLinkToCore(): void
+    {
+        $response = $this->createMock(ResponseInterface::class);
+        $photos = $this->createMock(PhotoDownload::class);
+        $photos->method('response')->willReturnCallback(
+            static fn (string $file, string $key): ?ResponseInterface => $key === 'good' ? $response : null,
+        );
+        $forward = $this->createMock(Forward::class);
+        $forward->method('forward')->with('noroute')->willReturnSelf();
+        $forwards = $this->createMock(ForwardFactory::class);
+        $forwards->method('create')->willReturn($forward);
+        $plugin = new DownloadPhotoOfOrderPlugin($photos, $forwards);
+        $core = static fn (): string => 'core';
+
+        self::assertSame('core', $plugin->aroundExecute($this->controller(['id' => '5134', 'key' => 'good']), $core));
+        self::assertSame('core', $plugin->aroundExecute($this->controller(['key' => 'good']), $core));
+        self::assertSame(
+            $response,
+            $plugin->aroundExecute($this->controller(['order_file' => 'x', 'key' => 'good']), $core),
+        );
+        self::assertSame(
+            $forward,
+            $plugin->aroundExecute($this->controller(['order_file' => 'x', 'key' => 'bad']), $core),
+        );
+    }
+
+    /**
+     * A path as the photo's link carries it.
+     *
+     * @param string $path
+     * @return string
+     */
+    private function encoded(string $path): string
+    {
+        return (new Encoder())->encode($path);
+    }
+
+    /**
+     * Core's URL decoder, over a URL builder that adds no session id.
+     *
+     * @return Decoder
+     */
+    private function decoder(): Decoder
+    {
+        $urls = $this->createMock(UrlInterface::class);
+        $urls->method('sessionUrlVar')->willReturnArgument(0);
+        return new Decoder($urls);
+    }
+
+    /**
+     * The key core gives the test's content.
+     *
+     * @return string
+     */
+    private function key(): string
+    {
+        return substr(hash('sha256', self::CONTENT), 0, 20);
+    }
+
+    /**
+     * A download over a media folder holding the given files, each with the test's content.
+     *
+     * @param Download $download
+     * @param string[] $files
+     * @return PhotoDownload
+     */
+    private function download(Download $download, array $files): PhotoDownload
+    {
+        $media = $this->createMock(ReadInterface::class);
+        $media->method('isFile')->willReturnCallback(static fn (string $path): bool => in_array($path, $files, true));
+        $media->method('isReadable')->willReturn(true);
+        $media->method('readFile')->willReturn(self::CONTENT);
+        $media->method('getAbsolutePath')->willReturnCallback(static fn (string $path): string => '/media/' . $path);
+        $filesystem = $this->createMock(Filesystem::class);
+        $filesystem->method('getDirectoryRead')->willReturn($media);
+        $mime = $this->createMock(Mime::class);
+        $mime->method('getMimeType')->willReturn('image/png');
+        return new PhotoDownload($filesystem, $download, $mime, $this->decoder(), new IoFile());
+    }
+
+    /**
+     * Core's download controller with the given link parameters.
+     *
+     * @param array $params
+     * @return DownloadCustomOption
+     */
+    private function controller(array $params): DownloadCustomOption
+    {
+        $request = $this->createMock(RequestInterface::class);
+        $request->method('getParam')->willReturnCallback(
+            static fn (string $name, $default = null) => $params[$name] ?? $default,
+        );
+        $controller = $this->createMock(DownloadCustomOption::class);
+        $controller->method('getRequest')->willReturn($request);
+        return $controller;
+    }
+
+    /**
+     * A row with posted options: id, value, image.
+     *
+     * @param array $posted
+     * @return Item
+     */
+    private function row(array $posted): Item
+    {
+        $list = [];
+        foreach ($posted as [$optionId, $value, $image]) {
+            $extension = $this->createMock(CustomOptionExtensionInterface::class);
+            $extension->method('getFileInfo')->willReturn($image);
+            $option = $this->createMock(CustomOptionInterface::class);
+            $option->method('getOptionId')->willReturn($optionId);
+            $option->method('getOptionValue')->willReturn($value);
+            $option->method('getExtensionAttributes')->willReturn($extension);
+            $list[] = $option;
+        }
+        $productExtension = $this->createMock(ProductOptionExtensionInterface::class);
+        $productExtension->method('getCustomOptions')->willReturn($list);
+        $productOption = $this->createMock(ProductOptionInterface::class);
+        $productOption->method('getExtensionAttributes')->willReturn($productExtension);
+        $item = new class ([]) extends Item {
+            public function __construct(array $data)
+            {
+                $this->setData($data);
+            }
+        };
+        $item->setData('product_option', $productOption);
+        return $item;
+    }
+
+    /**
+     * A product.
+     *
+     * @return Product
+     */
+    private function product(): Product
+    {
+        return $this->getMockBuilder(Product::class)->disableOriginalConstructor()->onlyMethods([])->getMock();
+    }
+}

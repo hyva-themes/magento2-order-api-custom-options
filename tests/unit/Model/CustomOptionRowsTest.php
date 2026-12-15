@@ -24,6 +24,10 @@ use Magento\Sales\Model\Order\Item;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
+use Hyva\OrderApiCustomOptions\Model\PhotoCopy;
+use Hyva\OrderApiCustomOptions\Model\PostedPhoto;
+use Magento\Framework\Api\Data\ImageContentInterface;
+use Magento\Sales\Model\ResourceModel\Order as OrderResource;
 
 /**
  * A posted row with custom options gets the options list and the sku the checkout writes, or stays exactly as
@@ -49,6 +53,18 @@ class CustomOptionRowsTest extends TestCase
 
     /** @var array<int, array{0: string, 1: array}> */
     private array $logged = [];
+
+    /** @var array option id => the image posted for it */
+    private array $images = [];
+
+    /** @var array the facts of every photo stored */
+    private array $stored = [];
+
+    /** @var string[] the titles of the photos copied to the order folder */
+    private array $copied = [];
+
+    /** @var callable[] what runs when the order's save commits */
+    private array $commitCallbacks = [];
 
     /**
      * Option id => the value the buy request is to keep, where its shape differs from the posted string.
@@ -371,6 +387,98 @@ class CustomOptionRowsTest extends TestCase
     }
 
     /**
+     * A posted photo is stored once, written as the checkout writes it, and copied once the save commits.
+     */
+    #[Test]
+    public function aPhotoIsStoredWrittenAndCopiedWhenTheSaveCommits(): void
+    {
+        $this->owner = fn (): OptionOwner => new OptionOwner($this->print(['options' => [
+            self::entryOf(5, 'Title', 'Dawn'),
+            self::entryOf(9, 'Artwork', 'art.png', 'file'),
+        ]]), 'print');
+        $this->images[9] = $this->image('art.png');
+        $row = $this->posted(43, 'print', ['5' => 'Dawn', '9' => 'file']);
+
+        $this->rows()->complete($this->order([$row]));
+
+        self::assertCount(1, $this->stored);
+        $entries = array_column($row->getProductOptions()['options'], null, 'label');
+        self::assertSame('photo art.png', $entries['Artwork']['value']);
+        self::assertSame(self::photoFacts('art.png'), (new PostedCustomOptions())->read($row)['9']);
+        self::assertSame([], $this->copied, 'nothing is copied before the save commits');
+        self::assertCount(1, $this->commitCallbacks);
+        $row->setItemId(301);
+        ($this->commitCallbacks[0])();
+        self::assertSame(['art.png'], $this->copied);
+    }
+
+    /**
+     * A save that never stored the row copies nothing.
+     */
+    #[Test]
+    public function aSaveThatNeverStoredTheRowCopiesNothing(): void
+    {
+        $this->owner = fn (): OptionOwner => new OptionOwner($this->print(['options' => [
+            self::entryOf(9, 'Artwork', 'art.png', 'file'),
+        ]]), 'print');
+        $this->images[9] = $this->image('art.png');
+        $row = $this->posted(43, 'print', ['9' => 'file']);
+
+        $this->rows()->complete($this->order([$row]));
+        ($this->commitCallbacks[0])();
+
+        self::assertSame([], $this->copied);
+    }
+
+    /**
+     * A photo the option does not take leaves the row as posted, stored once, and is logged.
+     */
+    #[Test]
+    public function aPhotoTheOptionDoesNotTakeLeavesTheRowAsPostedStoredOnce(): void
+    {
+        $this->owner = fn (): OptionOwner => new OptionOwner($this->print(['options' => [
+            self::entryOf(5, 'Title', 'Dawn'),
+        ]]), 'print');
+        $this->images[9] = $this->image('huge.png');
+        $row = $this->posted(43, 'print', ['5' => 'Dawn', '9' => 'file']);
+
+        $this->rows()->complete($this->order([$row]));
+
+        self::assertNull($row->getProductOptions());
+        self::assertSame('print', $row->getSku());
+        self::assertCount(1, $this->stored);
+        self::assertSame(
+            ['5' => 'Dawn', '9' => self::photoFacts('huge.png')],
+            (new PostedCustomOptions())->read($row),
+            'core gets the stored facts and does not store the image a second time',
+        );
+        self::assertSame([], $this->commitCallbacks);
+        self::assertSame('A photo of an order row left as posted: the option does not take it.', $this->logged[0][0]);
+    }
+
+    /**
+     * A file option not posted as an image, or two file options, leave the row to core.
+     */
+    #[Test]
+    public function aFileOptionWithoutAnImageOrTwoFileOptionsLeaveTheRowToCore(): void
+    {
+        $this->owner = fn (): OptionOwner => new OptionOwner($this->print(['options' => [
+            self::entryOf(9, 'Artwork', 'art.png', 'file'),
+        ]]), 'print');
+        $named = $this->posted(43, 'print', ['9' => 'art.png']);
+        $this->images[9] = $this->image('a.png');
+        $this->images[10] = $this->image('b.png');
+        $two = $this->posted(43, 'print', ['9' => 'file', '10' => 'file']);
+
+        $this->rows()->complete($this->order([$named, $two]));
+
+        self::assertNull($named->getProductOptions());
+        self::assertNull($two->getProductOptions());
+        self::assertSame([], $this->stored);
+        self::assertSame(['9' => 'file', '10' => 'file'], (new PostedCustomOptions())->read($two));
+    }
+
+    /**
      * A cushion whose type makes the list above and appends -GOLD.
      */
     private function cushion(): \Magento\Catalog\Model\Product
@@ -382,6 +490,50 @@ class CustomOptionRowsTest extends TestCase
             [$this->option(5, 'text'), $this->option(6, 'select', [11, 12])],
             $this->coreType(self::LIST, '-GOLD'),
         );
+    }
+
+    /**
+     * A print with a text option, two file options and a type that makes the given list.
+     *
+     * @param array $orderOptions what getOrderOptions answers
+     * @return \Magento\Catalog\Model\Product
+     */
+    private function print(array $orderOptions): \Magento\Catalog\Model\Product
+    {
+        return $this->product(
+            43,
+            'print',
+            'simple',
+            [$this->option(5, 'text'), $this->option(9, 'file'), $this->option(10, 'file')],
+            $this->coreType($orderOptions['options']),
+        );
+    }
+
+    /**
+     * An options list entry.
+     *
+     * @param int $optionId
+     * @param string $label
+     * @param string $value
+     * @param string $type
+     * @return array
+     */
+    private static function entryOf(int $optionId, string $label, string $value, string $type = 'field'): array
+    {
+        return self::entry($optionId, $label, $value, $type);
+    }
+
+    /**
+     * A posted image.
+     *
+     * @param string $name
+     * @return ImageContentInterface
+     */
+    private function image(string $name): ImageContentInterface
+    {
+        $image = $this->createMock(ImageContentInterface::class);
+        $image->method('getName')->willReturn($name);
+        return $image;
     }
 
     /**
@@ -414,9 +566,81 @@ class CustomOptionRowsTest extends TestCase
                 new CatalogCustomOptions(),
                 $this->createMock(Simple::class),
                 $this->requestValuesAsPosted($this->shaped),
+                $this->photoEntries(),
             ),
             $storefront,
             $logger,
+            new CatalogCustomOptions(),
+            $this->postedPhoto(),
+            $this->photoCopy(),
+            $this->orderResource(),
         );
+    }
+
+    /**
+     * A photo store that records what it stored: the facts of a photo titled after the image's name.
+     *
+     * @return PostedPhoto
+     */
+    private function postedPhoto(): PostedPhoto
+    {
+        $photo = $this->createMock(PostedPhoto::class);
+        $photo->method('postedImage')->willReturnCallback(
+            fn ($item, int $optionId): ?ImageContentInterface
+                => ((new PostedCustomOptions())->read($item)[$optionId] ?? null) === 'file'
+                    ? $this->images[$optionId] ?? null
+                    : null,
+        );
+        $photo->method('store')->willReturnCallback(function (ImageContentInterface $image): array {
+            $facts = self::photoFacts((string) $image->getName());
+            $this->stored[] = $facts;
+            return $facts;
+        });
+        return $photo;
+    }
+
+    /**
+     * A copy that records what it copied.
+     *
+     * @return PhotoCopy
+     */
+    private function photoCopy(): PhotoCopy
+    {
+        $copy = $this->createMock(PhotoCopy::class);
+        $copy->method('toOrderFolder')->willReturnCallback(function (array $facts): void {
+            $this->copied[] = $facts['title'];
+        });
+        return $copy;
+    }
+
+    /**
+     * An order table that keeps the commit callbacks.
+     *
+     * @return OrderResource
+     */
+    private function orderResource(): OrderResource
+    {
+        $resource = $this->createMock(OrderResource::class);
+        $resource->method('addCommitCallback')->willReturnCallback(function (callable $callback) use ($resource) {
+            $this->commitCallbacks[] = $callback;
+            return $resource;
+        });
+        return $resource;
+    }
+
+    /**
+     * The facts core's processor gives for a stored photo.
+     *
+     * @param string $title
+     * @return array
+     */
+    private static function photoFacts(string $title): array
+    {
+        return [
+            'type' => 'image/png', 'title' => $title, 'quote_path' => 'custom_options/quote/a/r/' . $title,
+            'order_path' => 'custom_options/order/a/r/' . $title,
+            'fullpath' => '/media/custom_options/quote/a/r/' . $title,
+            'size' => 122, 'width' => 40, 'height' => 30, 'secret_key' => 'd83f5bc5ef5207a50ed3',
+        ];
     }
 }

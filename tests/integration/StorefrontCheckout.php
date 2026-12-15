@@ -22,7 +22,10 @@ use Magento\Framework\DataObject;
 use Magento\Framework\Exception\LocalizedException;
 use Magento\Framework\Exception\NoSuchEntityException;
 use Magento\Framework\ObjectManagerInterface;
+use Magento\Framework\Webapi\ServiceInputProcessor;
+use Magento\Quote\Api\CartItemRepositoryInterface;
 use Magento\Quote\Api\CartRepositoryInterface;
+use Magento\Quote\Api\Data\CartItemInterface;
 use Magento\Quote\Api\ChangeQuoteControlInterface;
 use Magento\Quote\Api\Data\AddressInterfaceFactory;
 use Magento\Quote\Api\Data\PaymentInterfaceFactory;
@@ -50,6 +53,33 @@ class StorefrontCheckout
     public function __construct(
         private readonly ObjectManagerInterface $objectManager,
     ) {
+    }
+
+    /**
+     * Places an order whose lines are added through the cart item repository, as POST /V1/carts/mine/items does.
+     *
+     * The headless storefront's checkout: the way a photo reaches a cart through Magento's Web API (file_info),
+     * then Magento's own place order. Run in the process's own area; the REST area is the Web API's.
+     *
+     * @param int $storeId
+     * @param int $customerId
+     * @param array $cartItems each as the webapi takes a cart item: sku, qty, product_option
+     * @return int the order id
+     */
+    public function placeThroughCartApi(int $storeId, int $customerId, array $cartItems): int
+    {
+        $lines = array_map(static fn (array $item): array => [0, ['cart_item' => $item]], $cartItems);
+        $store = $this->objectManager->get(StoreManagerInterface::class);
+        $before = (int) $store->getStore()->getId();
+        $store->setCurrentStore($storeId);
+        try {
+            return $this->asCustomer(
+                $customerId,
+                fn (): int => $this->placeAtCheckout($lines, $storeId, $customerId),
+            );
+        } finally {
+            $store->setCurrentStore($before);
+        }
     }
 
     /**
@@ -106,6 +136,16 @@ class StorefrontCheckout
         $products = $this->objectManager->get(ProductRepositoryInterface::class);
         foreach ($lines as [$productId, $buyRequest]) {
             $products->cleanCache();
+            if (isset($buyRequest['cart_item'])) {
+                // The headless storefront's way: POST /V1/carts/mine/items, as the webapi hands the item over.
+                $item = $this->objectManager->get(ServiceInputProcessor::class)->convertValue(
+                    ['quote_id' => (string) $quote->getId()] + $buyRequest['cart_item'],
+                    CartItemInterface::class,
+                );
+                $this->objectManager->get(CartItemRepositoryInterface::class)->save($item);
+                $quote = $quotes->get((int) $quote->getId());
+                continue;
+            }
             $added = $quote->addProduct(
                 $products->getById($productId, false, $storeId, true),
                 new DataObject($buyRequest),

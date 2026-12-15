@@ -31,12 +31,6 @@ use Magento\Framework\DataObject;
 class CoreOptionFormatter
 {
     /**
-     * Option groups the order API cannot carry a value for yet: a row with one stays as posted. A group taken
-     * off this list is formatted by core like any other.
-     */
-    private const GROUPS_NOT_CARRIED = [ProductCustomOptionInterface::OPTION_GROUP_FILE];
-
-    /**
      * The length of sales_order_item.sku; the checkout stores the first 255 characters of a longer sku.
      */
     private const SKU_LENGTH = 255;
@@ -49,11 +43,13 @@ class CoreOptionFormatter
      * @param CatalogCustomOptions $catalogOptions
      * @param Simple $simpleType the option code for every type other than simple and virtual
      * @param CheckoutRequestValues $requestValues
+     * @param PhotoEntry $photoEntry
      */
     public function __construct(
         private readonly CatalogCustomOptions $catalogOptions,
         private readonly Simple $simpleType,
         private readonly CheckoutRequestValues $requestValues,
+        private readonly PhotoEntry $photoEntry,
     ) {
     }
 
@@ -61,7 +57,8 @@ class CoreOptionFormatter
      * Gives the options list and the sku core makes of the options a row names.
      *
      * @param OptionOwner $owner
-     * @param array $requested option id => value, as Magento keeps them in the row's buy request
+     * @param array $requested option id => value, as Magento keeps them in the row's buy request; a file option's
+     *     value is the stored photo's facts (PostedPhoto::store)
      * @param float $quantity the row's ordered quantity, as the cart preparation is given one
      * @return FormattedOptions|null null: nothing to write, the row stays as posted
      * @throws \Throwable whatever core's preparation or formatting throws on a value it cannot read; the
@@ -85,7 +82,8 @@ class CoreOptionFormatter
             return null;
         }
         $options = array_values($type->getOrderOptions($product)['options'] ?? []);
-        if ($options === []) {
+        $options = $this->withPhotoEntries($product, $chosen, $options);
+        if ($options === null || $options === []) {
             return null;
         }
         $sku = (string) $type->getOptionSku($product, $owner->baseSku);
@@ -111,7 +109,7 @@ class CoreOptionFormatter
         $held = $this->catalogOptions->byId($product);
         $values = [];
         foreach ($chosen as $optionId => $value) {
-            if ($value === '') {
+            if (!is_string($value) || $value === '') {
                 continue;
             }
             $shaped = $this->requestValues->forBuyRequest($held[$optionId], $product, $value);
@@ -130,7 +128,7 @@ class CoreOptionFormatter
      *
      * @param Product $product
      * @param array $requested
-     * @return array|null null: an option the order API cannot carry, or a value that is no text
+     * @return array|null null: a file option without a stored photo, or another option's value that is no text
      */
     private function optionsTheCatalogHolds(Product $product, array $requested): ?array
     {
@@ -141,7 +139,14 @@ class CoreOptionFormatter
             if ($option === null) {
                 continue;
             }
-            if (in_array($option->getGroupByType(), self::GROUPS_NOT_CARRIED, true) || !is_scalar($value)) {
+            if ($option->getGroupByType() === ProductCustomOptionInterface::OPTION_GROUP_FILE) {
+                if (!is_array($value)) {
+                    return null;
+                }
+                $chosen[(int) $optionId] = $value;
+                continue;
+            }
+            if (!is_scalar($value)) {
                 return null;
             }
             if ($option->getGroupByType() === ProductCustomOptionInterface::OPTION_GROUP_SELECT
@@ -152,6 +157,37 @@ class CoreOptionFormatter
             $chosen[(int) $optionId] = (string) $value;
         }
         return $chosen;
+    }
+
+    /**
+     * Gives the list with each photo's entry made for an order without a cart, or null when a photo is missing.
+     *
+     * A photo core's file type did not take (an extension the option doesn't allow, a size over its limit, a file
+     * that isn't there) is left out of core's list; the row is then left as posted, never written without it.
+     *
+     * @param Product $product
+     * @param array $chosen
+     * @param array $options the list core made
+     * @return array|null
+     */
+    private function withPhotoEntries(Product $product, array $chosen, array $options): ?array
+    {
+        $held = $this->catalogOptions->byId($product);
+        $byOption = [];
+        foreach ($options as $index => $entry) {
+            $byOption[(int) ($entry['option_id'] ?? 0)] = $index;
+        }
+        foreach ($chosen as $optionId => $facts) {
+            if (!is_array($facts)) {
+                continue;
+            }
+            if (!isset($byOption[$optionId])) {
+                return null;
+            }
+            $index = $byOption[$optionId];
+            $options[$index] = $this->photoEntry->entry($held[$optionId], $product, $facts, $options[$index]);
+        }
+        return $options;
     }
 
     /**

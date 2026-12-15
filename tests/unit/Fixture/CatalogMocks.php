@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace Hyva\OrderApiCustomOptions\Test\Unit\Fixture;
 
 use Hyva\OrderApiCustomOptions\Model\CheckoutRequestValues;
+use Hyva\OrderApiCustomOptions\Model\PhotoEntry;
 use Magento\Catalog\Model\Product;
 use Magento\Catalog\Model\Product\Option;
 use Magento\Catalog\Model\Product\Type\Simple;
@@ -114,6 +115,24 @@ trait CatalogMocks
             return $sku . $skuParts;
         });
         return $type;
+    }
+
+    /**
+     * A photo entry that marks the entry it made: value "photo <title>" and the facts as option_value.
+     *
+     * @return PhotoEntry
+     */
+    private function photoEntries(): PhotoEntry
+    {
+        $entries = $this->createMock(PhotoEntry::class);
+        $entries->method('entry')->willReturnCallback(
+            static fn (Option $option, Product $product, array $facts, array $entry): array => array_replace($entry, [
+                'value' => 'photo ' . $facts['title'],
+                'print_value' => 'photo ' . $facts['title'],
+                'option_value' => json_encode($facts),
+            ]),
+        );
+        return $entries;
     }
 
     /**
