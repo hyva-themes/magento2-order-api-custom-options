@@ -1,0 +1,18 @@
+# Changelog
+
+The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/).
+
+---
+
+## 0.1.0 (2026-12-15)
+
+### Added
+* `POST /V1/orders` and `PUT /V1/orders/create` store a line's custom options as the checkout does. A new row posted with `product_option.extension_attributes.custom_options` gets the options list (`product_options.options`) and the sku with the options' parts that Magento's own option code makes of the choices, in the order's store view.
+* Every option type the checkout formats: Field, Area, Drop-down, Radio Buttons, Checkbox, Multiple Select, Date, Date & Time and Time. A date or time is posted as Magento stores it, `Y-m-d H:i:s`, and shown in the store view's locale.
+* A configurable product posted as its child, one simple row, is formatted through its configurable when the child has exactly one and it holds every option the row names. The row gets the configurable's options list and the child's sku with the options' parts.
+* A bundle row gets its options list and the options' sku parts. Everything `hyva-themes/magento2-order-api-bundles` writes on the row stays.
+* An order is never refused over its custom options. A row the module can't complete stays as the order API stores it. An option or value the catalog no longer holds is left out of the list and the sku, and the rest is written. A sku over 255 characters is stored as the checkout stores it, the first 255.
+* A row that is stored, has a parent row, or already has its options list is left alone, so saving an order again never writes the list or the sku parts twice.
+
+### Fixed
+* On Magento 2.4.7 and 2.4.8, an order read with `GET /V1/orders/{id}` and posted back with its item ids lost its items' product options, the options list included ([magento/magento2#38251](https://github.com/magento/magento2/issues/38251)). Every item with an item id now keeps the options it was stored with, as Magento 2.4.9 does in core. Where `hyva-themes/magento2-order-api-bundles` is enabled, that module does this already and this one leaves it.
