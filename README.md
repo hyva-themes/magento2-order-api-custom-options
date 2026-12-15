@@ -1,0 +1,200 @@
+# Custom options through Magento's order API
+
+Magento's order API can't store a product's custom options the way the checkout does. This module fixes that.
+
+With `Hyva_OrderApiCustomOptions` installed, an order you create through `POST /V1/orders` stores the custom options of each line the same way an order from the checkout does. The admin, the customer's account, emails, invoices, shipments and credit memos then show the options. The row's sku carries the options' sku parts, as on a checkout order.
+
+It's for anyone who creates orders over the API: a point of sale, an ERP, a marketplace connector, an order import.
+
+## What goes wrong without it
+
+When a customer buys a product with custom options in the checkout, Magento writes two things on the order row:
+
+- an **options list** (`product_options.options`): for each option its title, the chosen value as it is shown, and what was stored. Every screen of Magento reads the options from this list.
+- the **sku with the options' parts**. A cushion `cushion` with gold foil embossing (value sku `GOLD`) and a gift box (`BOX`) is stored as `cushion-GOLD-BOX`.
+
+The order API takes the same choices in Magento's own field, `product_option.extension_attributes.custom_options`. It keeps them in the row's buy request, and nowhere else. It writes no options list and leaves the sku as you posted it. So Magento's screens show the product name and the plain sku, and nothing of what the customer chose. Only a REST read of the order gives the choices back.
+
+## What the module does
+
+Just before Magento saves the order, the module looks for new rows that carry `custom_options`. For each one, it asks Magento's own custom option code to do what the checkout does with the same choices:
+
+1. It loads the row's product in the order's store view.
+2. It hands the choices to the product type's own cart preparation, as Magento's admin reorder does.
+3. It takes the options list (`getOrderOptions`) and the sku (`getOptionSku`) that Magento's code makes, and writes those two on the row.
+
+Nothing in the list or the sku is built by the module. The titles, the shown values and the sku parts come from the catalog as it is when the order arrives, exactly as a checkout order's do at checkout.
+
+Two things the module does not do:
+
+- **It doesn't touch your figures.** It never adds an option's price, and never recalculates a total or a tax. What you post is what is stored.
+- **It doesn't refuse an order.** See [When a line can't be completed](#when-a-line-cant-be-completed).
+
+## Installation
+
+```bash
+composer require hyva-themes/magento2-order-api-custom-options
+bin/magento setup:upgrade
+```
+
+The module needs Magento 2.4.7 and higher, on PHP 8.2 to 8.5. It adds no tables and has no configuration. It needs no other Hyvä module.
+
+## Post a line with custom options
+
+Use Magento's own format. Send the product's own sku and, in `custom_options`, one entry per option with its `option_id` and its `option_value` as a string:
+
+```json
+{"entity": {"items": [
+  {"sku": "cushion", "name": "Cushion", "product_id": 40, "product_type": "simple", "qty_ordered": 1, "price": 125,
+   "product_option": {"extension_attributes": {"custom_options": [
+     {"option_id": "5", "option_value": "LBH"},
+     {"option_id": "6", "option_value": "12"},
+     {"option_id": "7", "option_value": "33,31"},
+     {"option_id": "8", "option_value": "2026-12-24 00:00:00"}
+   ]}}}
+]}}
+```
+
+What `option_value` holds, per option type:
+
+| Option type | `option_value` |
+|---|---|
+| Field, Area | the text |
+| Drop-down, Radio Buttons | the value id |
+| Checkbox, Multiple Select | the value ids, separated by commas, in the order of the product's values |
+| Date | `2026-12-24 00:00:00` |
+| Date & Time | `2026-12-24 14:30:00`, in 24-hour time |
+| Time | `2026-12-15 14:30:00`: the day of the sale and the time, as the checkout stores it |
+| File | not formatted yet; see below |
+
+A date or time is sent the way Magento stores it after the checkout: `Y-m-d H:i:s`. The store's time format (12-hour or 24-hour) only changes the storefront's input, not the stored value.
+
+Send the value ids of a Checkbox or Multiple Select in the order of the product's values, the way the storefront form posts them. The order decides the sku and the stored value: `33,31` and `31,33` give two different rows.
+
+### What the row holds afterwards
+
+For the post above, with Embossing value 12 "Gold foil" (sku `GOLD`), Extras values 33 "Ribbon" (`RIB`) and 31 "Gift box" (`BOX`), and the Delivery day option with sku `DAY`, the row holds:
+
+```json
+{"sku": "cushion-GOLD-RIB-BOX-DAY",
+ "product_options": {
+   "info_buyRequest": {"qty": 1, "options": {"5": "LBH", "6": "12", "7": "33,31", "8": "2026-12-24 00:00:00"}},
+   "options": [
+     {"label": "Monogram", "value": "LBH", "print_value": "LBH", "option_id": "5",
+      "option_type": "field", "option_value": "LBH", "custom_view": false},
+     {"label": "Embossing", "value": "Gold foil", "print_value": "Gold foil", "option_id": "6",
+      "option_type": "drop_down", "option_value": "12", "custom_view": false},
+     {"label": "Extras", "value": "Ribbon, Gift box", "print_value": "Ribbon, Gift box", "option_id": "7",
+      "option_type": "checkbox", "option_value": "33,31", "custom_view": false},
+     {"label": "Delivery day", "value": "Dec 24, 2026", "print_value": "Dec 24, 2026", "option_id": "8",
+      "option_type": "date", "option_value": "2026-12-24 00:00:00", "custom_view": false}
+   ]}}
+```
+
+The options list is in the order of the product's options, as at checkout. The titles are the store view's own. A date is shown in the store view's locale: "24 dec 2026" in a Dutch store view.
+
+### Configurable products
+
+On a checkout order, a configurable product is two rows: the configurable with the custom options, and the chosen child under it. A client that posts the child alone, as one simple row with the child's id and sku, can send the configurable's custom options on it. The module then formats them through the configurable: the row gets the options list of the configurable's checkout row, and the child's sku with the options' parts.
+
+This works when the child belongs to exactly one configurable, and that configurable holds every option the row names. Otherwise the row is left as posted.
+
+### Bundles
+
+A bundle row with `custom_options` gets its options list and the options' sku parts like any other row. With [`hyva-themes/magento2-order-api-bundles`](https://github.com/hyva-themes/magento2-order-api-bundles) installed, the bundle is linked first and keeps everything that module writes.
+
+A bundle with a fixed sku then has the checkout's sku. On a bundle with a dynamic sku, the checkout also appends the chosen selections' skus after the options' parts. This module doesn't, so such a row's sku stops after the options' parts.
+
+## When a line can't be completed
+
+The module never refuses an order over its custom options. It works out the whole result for a row first, and changes the row only when that result is good. Otherwise the row stays exactly as the order API stores it without the module: the choices in the buy request, no options list, the product's own sku.
+
+| Case | What the row gets |
+|---|---|
+| An option id the product doesn't hold | Left out of the list and the sku; the rest is written. It stays in the buy request. |
+| A Drop-down, Radio, Checkbox or Multiple Select value the product no longer holds | The option is left out of the list and the sku; the rest is written. It stays in the buy request. |
+| No option of the row left after that | The row as posted. |
+| A date or time Magento can't read | The row as posted. |
+| A File option | The row as posted. |
+| A product the catalog no longer holds | The row as posted. |
+| The child of a configurable, when it has several configurables, or its configurable doesn't hold every option | The row as posted. |
+| Anything else Magento's option code throws | The row as posted, and a warning in the log with the sku. |
+
+A sku longer than the 255 characters Magento's order rows hold is stored as the checkout stores it: the first 255 characters.
+
+The module doesn't catch or retry anything of the save itself. A database error of the order save reaches the client as before.
+
+## What the module leaves alone
+
+- **A row that is already stored**, whether loaded from the database or posted back with its item id.
+- **A row that already has an options list**, such as a checkout order's rows. Saving the same order again never writes the list twice or appends the sku parts twice.
+- **A row under a parent row**, such as a configurable's child posted with its parent. Magento keeps custom options on the parent.
+- **A row without `custom_options`.**
+
+### Post a stored order back
+
+If you read an order and post it back with its item ids, every row keeps the options list and the sku it was stored with.
+
+Magento itself gets this wrong before 2.4.9. A row posted back through the API lost its stored product options, the options list included ([magento/magento2#38251](https://github.com/magento/magento2/issues/38251)).
+
+- **On Magento 2.4.9 and higher**, Magento fixes this itself and the module leaves it alone.
+- **On Magento 2.4.7 and 2.4.8**, the module does what 2.4.9 does: before the rows are saved through the REST or SOAP API, every row with an item id gets its stored options back. The buy request Magento rebuilds from the post is merged into them. Where `hyva-themes/magento2-order-api-bundles` is enabled, that module already does this, and this module doesn't do it a second time.
+
+## Where the module differs from the checkout
+
+The module lets Magento's own code make the list and the sku. Where it does something the checkout doesn't, this is why:
+
+- **Required options aren't checked.** The checkout refuses a cart that lacks a required option. An order that reaches the API is already paid, so the module formats what it gets, as Magento's admin reorder does.
+- **Values the catalog no longer holds are left out**, where the checkout would refuse them. A sale made before an option was removed still arrives.
+- **The store view's environment.** The checkout formats a line in the storefront of its store view. An API call runs in the store of the call, which may be another one. The module formats each row as a storefront request of the order's store view does, with its locale and its configuration, so a date reads as it does on the checkout's row.
+- **A fresh product per row.** The module loads the product for each row on its own, never the copy Magento's product repository keeps for the request. Magento's option code leaves the chosen options on the product it prepares, and two rows of the same product share nothing.
+- **A configurable sold as its child** is formatted through its configurable, see [Configurable products](#configurable-products).
+- **A dynamic bundle's selection skus** aren't appended, see [Bundles](#bundles).
+- **File options** aren't formatted yet. On the checkout, a file is uploaded to the cart first and its row links to a download that reads the cart. An order created through the API has no cart, so this needs its own transport.
+
+What still differs between a checkout row and a row posted through the API, with or without this module: a posted row has no `quote_item_id`, its buy request lacks the storefront form's own fields, and a Checkbox or Multiple Select is a string in the buy request where the checkout stores a list.
+
+## For module developers: where it runs
+
+The completion is a `beforeSave` plugin on `Magento\Sales\Api\OrderRepositoryInterface`, at sortOrder 14. That position is chosen so it runs:
+
+- after a module that answers a repeated request with the order it already placed, using an around plugin at 10 or lower;
+- after `hyva-themes/magento2-order-api-bundles` links a bundle's rows at 12. That module finds a bundle row by its sku, so the sku is changed after it;
+- after sortOrder 13, which another module of ours uses.
+
+For an order posted back (see [Post a stored order back](#post-a-stored-order-back)), a `before` plugin on `Magento\Sales\Model\ResourceModel\Order\Relation::processRelation` restores the stored product options, in the `webapi_rest` and `webapi_soap` areas only. It does nothing where Magento's own plugin for this exists (2.4.9 and higher), or where `Hyva_OrderApiBundles` is enabled and has the same plugin.
+
+## Tests
+
+### Unit tests
+
+They run on their own with PHPUnit 10, against a Magento install's autoloader. Set `MAGENTO_VENDOR_PATH` to that install's `vendor/autoload.php` (the file, not the directory), or keep a Magento install next to the package.
+
+```bash
+MAGENTO_VENDOR_PATH=/path/to/magento/vendor/autoload.php php phpunit-10.phar
+```
+
+The PHPUnit 10 phar isn't in the repository. Get it from `https://phar.phpunit.de/phpunit-10.phar`. Don't use the PHPUnit 12 in Magento 2.4.9's `vendor/`: `phpunit.xml.dist` is written for PHPUnit 10.
+
+### Integration tests
+
+They run against a live development store with the module installed, so inside the store's container. `MAGENTO_ROOT` says where the store is (default `/var/www/html`).
+
+```bash
+php phpunit-10.phar -c phpunit.integration.xml.dist
+```
+
+With DDEV, from the store root: `ddev exec "cd <path to this package> && php phpunit-10.phar -c phpunit.integration.xml.dist"`. With `CUSTOM_OPTIONS_PROOF_TRACE=1`, every expected difference between a checkout row and a posted row is printed with its reason.
+
+What they do:
+
+- They make products of their own with custom options, sell each once through Magento's checkout and once through the order API, and compare the two rows column by column and in their product options.
+- They post orders through Magento's own request handling and the order repository, read them back the way `GET /V1/orders/{id}` does, post them back, and invoice them.
+- They switch on flat rate shipping and Check / Money order, and change the time format and a store view's locale for single cases. All of it is put back after each case.
+- They delete their products after the run. The orders stay in the store, under `custom-options-proof@example.com`.
+
+Run them on Magento 2.4.8 and 2.4.9, with `Hyva_OrderApiBundles` enabled and disabled. The bundle cases post a linked bundle where it is enabled, and the bundle row alone where it isn't.
+
+## License
+
+Dual-licensed under OSL 3.0 and AFL 3.0; see `COPYING.txt`.
