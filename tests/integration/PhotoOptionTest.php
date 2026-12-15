@@ -14,7 +14,7 @@ use Hyva\OrderApiCustomOptions\Model\PhotoEntry;
 use Hyva\OrderApiCustomOptions\Plugin\DownloadPhotoOfOrderPlugin;
 use Magento\Catalog\Model\Product\Option\Type\File;
 use Magento\Framework\App\Filesystem\DirectoryList;
-use Magento\Framework\App\RequestInterface;
+use Magento\Framework\App\Request\Http as HttpRequest;
 use Magento\Framework\App\ResponseInterface;
 use Magento\Framework\Controller\Result\Forward;
 use Magento\Framework\Controller\Result\ForwardFactory;
@@ -354,12 +354,30 @@ class PhotoOptionTest extends CustomOptionsStoreCase
      */
     private function downloadThrough(array $params): mixed
     {
-        $request = $this->createMock(RequestInterface::class);
-        $request->method('getParam')->willReturnCallback(
-            static fn (string $name, $default = null) => $params[$name] ?? $default,
-        );
-        $controller = $this->createMock(DownloadCustomOption::class);
-        $controller->method('getRequest')->willReturn($request);
+        // A real request and a hand-written controller: PHPUnit's mock generator cannot load its templates from the
+        // phar under Magento's bootstrap.
+        $request = self::$objectManager->create(HttpRequest::class);
+        $request->setParams($params);
+        $controller = new class ($request) extends DownloadCustomOption {
+            /**
+             * Holds the request; core's controller needs nothing else here.
+             *
+             * @param HttpRequest $request
+             */
+            public function __construct(private readonly HttpRequest $request)
+            {
+            }
+
+            /**
+             * The request of the link.
+             *
+             * @return HttpRequest
+             */
+            public function getRequest()
+            {
+                return $this->request;
+            }
+        };
         $plugin = new DownloadPhotoOfOrderPlugin(
             self::$objectManager->get(PhotoDownload::class),
             self::$objectManager->get(ForwardFactory::class),
