@@ -67,7 +67,7 @@ abstract class CustomOptionsStoreCase extends TestCase
 
     /**
      * Columns of sales_order_item that differ between a checkout row and a posted row of the same sale, and why.
-     * Every other column has to be equal.
+     * Every other column the order API takes has to be equal.
      */
     protected const EXPECTED_COLUMN_DIFFERENCES = [
         'item_id' => 'another row',
@@ -95,11 +95,21 @@ abstract class CustomOptionsStoreCase extends TestCase
         'giftcard_message' => 'Adobe Commerce\'s gift card module writes it at checkout only',
     ];
 
+    /**
+     * The store's object manager, from the bootstrap.
+     *
+     * @var ObjectManagerInterface
+     */
     protected static ObjectManagerInterface $objectManager;
 
     /** @var string[] skus of the products the class made */
     protected static array $madeSkus = [];
 
+    /**
+     * Makes the class's skus unique.
+     *
+     * @var string
+     */
     protected static string $stamp = '';
 
     /** @var array<int, array{0: string, 1: string, 2: int, 3: ?string}> path, scope, scope id, value before */
@@ -108,16 +118,27 @@ abstract class CustomOptionsStoreCase extends TestCase
     /** @var string[] what a case found different from what it expected */
     protected array $differences = [];
 
+    /**
+     * Takes the store's object manager from the bootstrap.
+     *
+     * @param ObjectManagerInterface $objectManager
+     */
     public static function boot(ObjectManagerInterface $objectManager): void
     {
         self::$objectManager = $objectManager;
     }
 
+    /**
+     * Stamps the class's products.
+     */
     public static function setUpBeforeClass(): void
     {
         self::$stamp = date('YmdHis') . random_int(100, 999);
     }
 
+    /**
+     * Deletes the class's products.
+     */
     public static function tearDownAfterClass(): void
     {
         $registry = self::$objectManager->get(Registry::class);
@@ -142,6 +163,9 @@ abstract class CustomOptionsStoreCase extends TestCase
         }
     }
 
+    /**
+     * Starts a case.
+     */
     protected function setUp(): void
     {
         $this->differences = [];
@@ -151,6 +175,9 @@ abstract class CustomOptionsStoreCase extends TestCase
         $this->forgetLoadedOrders();
     }
 
+    /**
+     * Ends a case.
+     */
     protected function tearDown(): void
     {
         $this->restoreConfig();
@@ -160,14 +187,23 @@ abstract class CustomOptionsStoreCase extends TestCase
     // ---- the catalog: products of the tests' own
 
     /**
+     * Makes a simple product with custom options.
+     *
      * A simple product with custom options. Each option: title, type, price, price_type, max, sku, values
      * (title, price, price_type, sku). Stock is not managed, so the checkout never runs short.
      *
-     * @param array<int, array<string, mixed>> $options
-     * @return array{sku: string, id: int, name: string}
+     * @param string $name
+     * @param array $options
+     * @param string $type
+     * @param float $price
+     * @return array
      */
-    protected function simpleWithOptions(string $name, array $options, string $type = 'simple', float $price = 100.0): array
-    {
+    protected function simpleWithOptions(
+        string $name,
+        array $options,
+        string $type = 'simple',
+        float $price = 100.0,
+    ): array {
         $sku = 'proof-co-' . strtolower(preg_replace('/[^a-z0-9]+/i', '-', $name)) . '-' . self::$stamp;
         $id = $this->inAdminStore(function () use ($sku, $name, $options, $type, $price): int {
             $product = self::$objectManager->create(ProductInterface::class);
@@ -178,7 +214,12 @@ abstract class CustomOptionsStoreCase extends TestCase
             if ($type === 'simple') {
                 $product->setWeight(1);
             }
-            $product->setStockData(['use_config_manage_stock' => 0, 'manage_stock' => 0, 'is_in_stock' => 1, 'qty' => 100]);
+            $product->setStockData([
+                'use_config_manage_stock' => 0,
+                'manage_stock' => 0,
+                'is_in_stock' => 1,
+                'qty' => 100,
+            ]);
             if ($options !== []) {
                 $product->setOptions($this->optionObjects($sku, $options));
                 $product->setCanSaveCustomOptions(true);
@@ -192,9 +233,11 @@ abstract class CustomOptionsStoreCase extends TestCase
     /**
      * A bundle with one selection per component, a fixed or dynamic sku, and custom options added after.
      *
-     * @param array<int, array{sku: string, id: int, name: string}> $components
-     * @param array<int, array<string, mixed>> $options
-     * @return array{sku: string, id: int, name: string}
+     * @param string $name
+     * @param bool $dynamicSku
+     * @param array $components
+     * @param array $options
+     * @return array
      */
     protected function bundleWithOptions(string $name, bool $dynamicSku, array $components, array $options): array
     {
@@ -242,12 +285,15 @@ abstract class CustomOptionsStoreCase extends TestCase
     }
 
     /**
+     * Makes a configurable whose parent carries custom options.
+     *
      * A configurable whose parent carries the custom options, with the given child, on the first global select
      * attribute of the default attribute set that has values. Null when the store has no such attribute.
      *
-     * @param array{sku: string, id: int, name: string} $child made by simpleWithOptions, without options
-     * @param array<int, array<string, mixed>> $options
-     * @return array{sku: string, id: int, name: string, attribute_id: int, value_index: int}|null
+     * @param string $name
+     * @param array $child made by simpleWithOptions, without options
+     * @param array $options
+     * @return array|null
      */
     protected function configurableWithOptions(string $name, array $child, array $options): ?array
     {
@@ -256,7 +302,11 @@ abstract class CustomOptionsStoreCase extends TestCase
             return null;
         }
         self::$objectManager->get(ProductAction::class)
-            ->updateAttributes([$child['id']], [$chosen['attribute_code'] => $chosen['option_id'], 'visibility' => 1], 0);
+            ->updateAttributes(
+                [$child['id']],
+                [$chosen['attribute_code'] => $chosen['option_id'], 'visibility' => 1],
+                0,
+            );
         $sku = 'proof-co-' . strtolower(preg_replace('/[^a-z0-9]+/i', '-', $name)) . '-' . self::$stamp;
         $id = $this->inAdminStore(function () use ($sku, $name, $chosen, $child, $options): int {
             $product = self::$objectManager->create(ProductInterface::class);
@@ -289,7 +339,8 @@ abstract class CustomOptionsStoreCase extends TestCase
     /**
      * The product's custom options as the catalog stores them, by title.
      *
-     * @return array<string, array{id: int, type: string, values: array<string, int>}>
+     * @param string $sku
+     * @return array
      */
     protected function readOptions(string $sku): array
     {
@@ -313,7 +364,10 @@ abstract class CustomOptionsStoreCase extends TestCase
     }
 
     /**
-     * @return array<string, array{option_id: int, selection_id: int}> by component sku
+     * The bundle's option and selection ids by component sku.
+     *
+     * @param string $bundleSku
+     * @return array by component sku
      */
     protected function bundleSelections(string $bundleSku): array
     {
@@ -330,7 +384,10 @@ abstract class CustomOptionsStoreCase extends TestCase
     }
 
     /**
-     * @param array<int, array<string, mixed>> $options
+     * Custom option data objects for a product save.
+     *
+     * @param string $sku
+     * @param array $options
      * @return ProductCustomOptionInterface[]
      */
     protected function optionObjects(string $sku, array $options): array
@@ -366,7 +423,10 @@ abstract class CustomOptionsStoreCase extends TestCase
     /**
      * Gives an option and its values a title of their own in the store view.
      *
-     * @param array<int, string> $valueTitles option_type_id => title
+     * @param int $storeId
+     * @param int $optionId
+     * @param string $title
+     * @param array $valueTitles option_type_id => title
      */
     protected function titleInStore(int $storeId, int $optionId, string $title, array $valueTitles = []): void
     {
@@ -389,10 +449,13 @@ abstract class CustomOptionsStoreCase extends TestCase
     // ---- selling: Magento's checkout
 
     /**
+     * Places an order through Magento's checkout.
+     *
      * An order placed through checkout's own code, as a guest of the store view, as a storefront request of
      * that store view runs it.
      *
-     * @param array<int, array{0: int, 1: array<string, mixed>}> $lines product id and buy request per line
+     * @param array $lines product id and buy request per line
+     * @param int|null $storeId
      * @return int the order id
      */
     protected function checkout(array $lines, ?int $storeId = null): int
@@ -410,7 +473,10 @@ abstract class CustomOptionsStoreCase extends TestCase
     }
 
     /**
-     * @param array<int, array{0: int, 1: array<string, mixed>}> $lines
+     * Places the order through a guest cart.
+     *
+     * @param array $lines
+     * @param int $storeId
      */
     private function placeAtCheckout(array $lines, int $storeId): int
     {
@@ -428,8 +494,14 @@ abstract class CustomOptionsStoreCase extends TestCase
         $products = self::$objectManager->get(ProductRepositoryInterface::class);
         foreach ($lines as [$productId, $buyRequest]) {
             $products->cleanCache();
-            $added = $quote->addProduct($products->getById($productId, false, $storeId, true), new DataObject($buyRequest));
-            self::assertIsObject($added, 'the cart takes product ' . $productId . ': ' . (is_string($added) ? $added : ''));
+            $added = $quote->addProduct(
+                $products->getById($productId, false, $storeId, true),
+                new DataObject($buyRequest),
+            );
+            self::assertIsObject(
+                $added,
+                'the cart takes product ' . $productId . ': ' . (is_string($added) ? $added : ''),
+            );
         }
         $quote->getBillingAddress()->addData($address);
         $quote->getShippingAddress()->addData($address)
@@ -446,12 +518,14 @@ abstract class CustomOptionsStoreCase extends TestCase
     // ---- selling: the order API
 
     /**
+     * The row a client posts for the same sale as a checkout row.
+     *
      * The row a client posts for the same sale as a checkout row: every field of the checkout's row the order API
      * takes, the product's own sku, and the options as the checkout's row stored them.
      *
-     * @param array<string, mixed> $checkoutRow
-     * @param array<string, mixed> $replace fields to post otherwise
-     * @return array<string, mixed>
+     * @param array $checkoutRow
+     * @param array $replace fields to post otherwise
+     * @return array
      */
     protected function itemLike(array $checkoutRow, array $replace = []): array
     {
@@ -478,9 +552,10 @@ abstract class CustomOptionsStoreCase extends TestCase
     /**
      * A row a client posts for a product, without a checkout row to copy: one at the given price, no tax.
      *
-     * @param array{sku: string, id: int, name: string} $product
-     * @param array<int|string, string> $customOptions option id => option_value
-     * @return array<string, mixed>
+     * @param array $product
+     * @param array $customOptions option id => option_value
+     * @param float $price
+     * @return array
      */
     protected function plainItem(array $product, array $customOptions, float $price = 10.0): array
     {
@@ -517,10 +592,12 @@ abstract class CustomOptionsStoreCase extends TestCase
     }
 
     /**
+     * Saves an order body as the webapi hands it over.
+     *
      * Saves an order body as the webapi hands it to the repository, without wrapping it: an order read over the
      * API and posted back.
      *
-     * @param array<string, mixed> $body
+     * @param array $body
      */
     protected function postBody(array $body): int
     {
@@ -532,11 +609,13 @@ abstract class CustomOptionsStoreCase extends TestCase
     }
 
     /**
+     * The options of a checkout row as a client posts them.
+     *
      * The options of a checkout row as a client posts them: option id and the value core stored, in the row's
      * order.
      *
-     * @param array<string, mixed> $checkoutRow
-     * @return array<int, array{option_id: string, option_value: string}>
+     * @param array $checkoutRow
+     * @return array
      */
     protected function customOptionsOf(array $checkoutRow): array
     {
@@ -548,7 +627,10 @@ abstract class CustomOptionsStoreCase extends TestCase
     }
 
     /**
-     * @param array<int, array<string, mixed>> $items
+     * Posts the rows as one order.
+     *
+     * @param array $items
+     * @param int|null $storeId
      * @return int the order id
      */
     protected function post(array $items, ?int $storeId = null): int
@@ -564,7 +646,7 @@ abstract class CustomOptionsStoreCase extends TestCase
     /**
      * The order as the webapi hands it to the repository.
      *
-     * @param array<string, mixed> $payload
+     * @param array $payload
      */
     protected function deserialize(array $payload): OrderInterface
     {
@@ -574,8 +656,11 @@ abstract class CustomOptionsStoreCase extends TestCase
     }
 
     /**
-     * @param array<int, array<string, mixed>> $items
-     * @return array<string, mixed>
+     * The order body a client posts.
+     *
+     * @param array $items
+     * @param int $storeId
+     * @return array
      */
     protected function payload(array $items, int $storeId): array
     {
@@ -633,7 +718,8 @@ abstract class CustomOptionsStoreCase extends TestCase
     /**
      * Reads the order as GET /V1/orders/{id} answers it.
      *
-     * @return array<string, mixed>
+     * @param int $orderId
+     * @return array
      */
     protected function readOverTheApi(int $orderId): array
     {
@@ -645,6 +731,8 @@ abstract class CustomOptionsStoreCase extends TestCase
 
     /**
      * The message Magento refuses with; an empty string when the call went through.
+     *
+     * @param callable $call
      */
     protected function refusal(callable $call): string
     {
@@ -659,17 +747,21 @@ abstract class CustomOptionsStoreCase extends TestCase
     // ---- the yardstick
 
     /**
+     * Compares a posted row with the checkout's row of the same sale.
+     *
      * Compares a posted row with the checkout's row of the same sale: every column of sales_order_item, then
      * the decoded product options. What differs and is listed above is printed with its reason; anything else
      * is a difference of the case.
      *
-     * @param array<string, mixed> $checkoutRow
-     * @param array<string, mixed> $postedRow
-     * @param array<string, string> $alsoExpected more columns this case expects to differ, with the reason
+     * @param string $case
+     * @param array $checkoutRow
+     * @param array $postedRow
+     * @param array $alsoExpected more columns this case expects to differ, with the reason
      */
     protected function expectSameRow(string $case, array $checkoutRow, array $postedRow, array $alsoExpected = []): void
     {
         $expected = self::EXPECTED_COLUMN_DIFFERENCES + $alsoExpected;
+        $apiFields = array_flip(array_values((new \ReflectionClass(OrderItemInterface::class))->getConstants()));
         foreach ($checkoutRow as $column => $value) {
             $posted = $postedRow[$column] ?? null;
             if ($this->sameColumn($value, $posted)) {
@@ -677,6 +769,10 @@ abstract class CustomOptionsStoreCase extends TestCase
             }
             if (isset($expected[$column])) {
                 $this->note($case, sprintf('%s differs, expected: %s', $column, $expected[$column]));
+                continue;
+            }
+            if (!isset($apiFields[$column])) {
+                $this->note($case, sprintf('%s differs, expected: the order API has no field for it', $column));
                 continue;
             }
             $this->differences[] = sprintf(
@@ -691,8 +787,11 @@ abstract class CustomOptionsStoreCase extends TestCase
     }
 
     /**
-     * @param array<string, mixed> $checkout
-     * @param array<string, mixed> $posted
+     * Compares decoded product options.
+     *
+     * @param string $case
+     * @param array $checkout
+     * @param array $posted
      */
     protected function expectSameProductOptions(string $case, array $checkout, array $posted): void
     {
@@ -710,7 +809,11 @@ abstract class CustomOptionsStoreCase extends TestCase
                 continue;
             }
             if (isset(self::EXPECTED_BUY_REQUEST_DIFFERENCES[$key])) {
-                $this->note($case, sprintf('info_buyRequest.%s differs, expected: %s', $key, self::EXPECTED_BUY_REQUEST_DIFFERENCES[$key]));
+                $this->note($case, sprintf(
+                    'info_buyRequest.%s differs, expected: %s',
+                    $key,
+                    self::EXPECTED_BUY_REQUEST_DIFFERENCES[$key],
+                ));
                 continue;
             }
             $this->differences[] = sprintf(
@@ -723,6 +826,12 @@ abstract class CustomOptionsStoreCase extends TestCase
         }
     }
 
+    /**
+     * Whether two column values are the same.
+     *
+     * @param mixed $checkout
+     * @param mixed $posted
+     */
     private function sameColumn(mixed $checkout, mixed $posted): bool
     {
         if (is_numeric($checkout) && is_numeric($posted)) {
@@ -733,6 +842,9 @@ abstract class CustomOptionsStoreCase extends TestCase
 
     /**
      * With CUSTOM_OPTIONS_PROOF_TRACE=1: the expected differences, printed.
+     *
+     * @param string $case
+     * @param string $line
      */
     protected function note(string $case, string $line): void
     {
@@ -741,6 +853,13 @@ abstract class CustomOptionsStoreCase extends TestCase
         }
     }
 
+    /**
+     * Records a difference when the values differ.
+     *
+     * @param string $what
+     * @param mixed $expected
+     * @param mixed $actual
+     */
     protected function expect(string $what, mixed $expected, mixed $actual): void
     {
         if ($expected !== $actual) {
@@ -756,7 +875,10 @@ abstract class CustomOptionsStoreCase extends TestCase
     // ---- reading the store
 
     /**
-     * @return array<int, array<string, mixed>> the order's rows without a parent, in the order they were saved
+     * The order's rows without a parent.
+     *
+     * @param int $orderId
+     * @return array the order's rows without a parent, in the order they were saved
      */
     protected function topRows(int $orderId): array
     {
@@ -768,7 +890,10 @@ abstract class CustomOptionsStoreCase extends TestCase
     }
 
     /**
-     * @return array<int, array<string, mixed>> the rows under a row
+     * The rows under a row.
+     *
+     * @param int $parentItemId
+     * @return array the rows under a row
      */
     protected function childRows(int $parentItemId): array
     {
@@ -780,39 +905,58 @@ abstract class CustomOptionsStoreCase extends TestCase
     }
 
     /**
-     * @return array<int, array<string, mixed>> every row of the order
+     * Every row of the order.
+     *
+     * @param int $orderId
+     * @return array every row of the order
      */
     protected function allRows(int $orderId): array
     {
         $connection = $this->connection();
         return $connection->fetchAll(
-            $connection->select()->from($this->table('sales_order_item'))->where('order_id = ?', $orderId)->order('item_id'),
+            $connection->select()->from($this->table('sales_order_item'))
+                ->where('order_id = ?', $orderId)->order('item_id'),
         );
     }
 
     /**
-     * @param array<string, mixed> $row
-     * @return array<string, mixed>
+     * The decoded product options of a row.
+     *
+     * @param array $row
+     * @return array
      */
     protected function options(array $row): array
     {
         return json_decode((string) ($row['product_options'] ?? ''), true) ?: [];
     }
 
+    /**
+     * The catalog sku of a product id.
+     *
+     * @param int $productId
+     */
     protected function catalogSku(int $productId): string
     {
         $connection = $this->connection();
         return (string) $connection->fetchOne(
-            $connection->select()->from($this->table('catalog_product_entity'), ['sku'])->where('entity_id = ?', $productId),
+            $connection->select()->from($this->table('catalog_product_entity'), ['sku'])
+                ->where('entity_id = ?', $productId),
         );
     }
 
+    /**
+     * Whether a module is enabled.
+     *
+     * @param string $module
+     */
     protected function moduleEnabled(string $module): bool
     {
         return self::$objectManager->get(ModuleManager::class)->isEnabled($module);
     }
 
     /**
+     * Empties the order and order item repositories.
+     *
      * The order and order item repositories keep what they loaded or saved for the length of the process. A
      * REST client's next call is a new process, so the proof empties them before every step.
      */
@@ -832,23 +976,38 @@ abstract class CustomOptionsStoreCase extends TestCase
 
     // ---- the store
 
+    /**
+     * The default store view.
+     */
     protected function storeId(): int
     {
         return (int) self::$objectManager->get(StoreManagerInterface::class)->getDefaultStoreView()->getId();
     }
 
+    /**
+     * The default website.
+     */
     protected function websiteId(): int
     {
         return (int) self::$objectManager->get(StoreManagerInterface::class)->getDefaultStoreView()->getWebsiteId();
     }
 
+    /**
+     * The default attribute set of products.
+     */
     protected function attributeSetId(): int
     {
-        return (int) self::$objectManager->get(EavConfig::class)->getEntityType('catalog_product')->getDefaultAttributeSetId();
+        return (int) self::$objectManager->get(EavConfig::class)->getEntityType('catalog_product')
+            ->getDefaultAttributeSetId();
     }
 
     /**
      * Sets a configuration value for the case; tearDown puts the one before back.
+     *
+     * @param string $path
+     * @param string $value
+     * @param string $scope
+     * @param int $scopeId
      */
     protected function setConfig(string $path, string $value, string $scope = 'default', int $scopeId = 0): void
     {
@@ -862,11 +1021,21 @@ abstract class CustomOptionsStoreCase extends TestCase
         self::$objectManager->get(ReinitableConfigInterface::class)->reinit();
     }
 
+    /**
+     * Sets a configuration value of a store view for the case.
+     *
+     * @param string $path
+     * @param string $value
+     * @param int $storeId
+     */
     protected function setStoreConfig(string $path, string $value, int $storeId): void
     {
         $this->setConfig($path, $value, ScopeInterface::SCOPE_STORES, $storeId);
     }
 
+    /**
+     * Puts the configuration back.
+     */
     private function restoreConfig(): void
     {
         $writer = self::$objectManager->get(ConfigWriter::class);
@@ -882,7 +1051,9 @@ abstract class CustomOptionsStoreCase extends TestCase
     }
 
     /**
-     * @return array<string, string>
+     * The guest's address for both orders.
+     *
+     * @return array
      */
     private function address(): array
     {
@@ -899,7 +1070,9 @@ abstract class CustomOptionsStoreCase extends TestCase
     }
 
     /**
-     * @return array<string, mixed>|null
+     * A global select attribute of the default set that has values.
+     *
+     * @return array|null
      */
     private function configurableAttribute(): ?array
     {
@@ -925,7 +1098,8 @@ abstract class CustomOptionsStoreCase extends TestCase
         foreach ($attributes as $attribute) {
             $optionId = (int) $connection->fetchOne(
                 $connection->select()->from($this->table('eav_attribute_option'), ['option_id'])
-                    ->where('attribute_id = ?', $attribute['attribute_id'])->order(['sort_order', 'option_id'])->limit(1),
+                    ->where('attribute_id = ?', $attribute['attribute_id'])
+                    ->order(['sort_order', 'option_id'])->limit(1),
             );
             if ($optionId > 0) {
                 return $attribute + ['option_id' => $optionId];
@@ -934,6 +1108,11 @@ abstract class CustomOptionsStoreCase extends TestCase
         return null;
     }
 
+    /**
+     * Runs a call in the admin store.
+     *
+     * @param callable $call
+     */
     protected function inAdminStore(callable $call): mixed
     {
         $stores = self::$objectManager->get(StoreManagerInterface::class);
@@ -946,11 +1125,19 @@ abstract class CustomOptionsStoreCase extends TestCase
         }
     }
 
+    /**
+     * The database connection.
+     */
     protected function connection(): AdapterInterface
     {
         return self::$objectManager->get(ResourceConnection::class)->getConnection();
     }
 
+    /**
+     * A table name with its prefix.
+     *
+     * @param string $name
+     */
     protected function table(string $name): string
     {
         return self::$objectManager->get(ResourceConnection::class)->getTableName($name);

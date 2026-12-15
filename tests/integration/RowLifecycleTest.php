@@ -21,13 +21,19 @@ use Magento\Sales\Api\OrderRepositoryInterface;
 class RowLifecycleTest extends CustomOptionsStoreCase
 {
     /**
-     * @return array{product: array{sku: string, id: int, name: string}, item: array<string, mixed>, sku: string}
+     * A product with two options and the row a client posts for it.
+     *
+     * @return array
      */
     private function postedRow(): array
     {
         $product = $this->simpleWithOptions('Lifecycle mug', [
             ['title' => 'Name', 'type' => 'field', 'price' => 0.00],
-            ['title' => 'Colour', 'type' => 'drop_down', 'values' => [['title' => 'Blue', 'price' => 0.00, 'sku' => 'BLU']]],
+            [
+                'title' => 'Colour',
+                'type' => 'drop_down',
+                'values' => [['title' => 'Blue', 'price' => 0.00, 'sku' => 'BLU']],
+            ],
         ], 'simple', 12.0);
         $o = $this->readOptions($product['sku']);
         return [
@@ -40,6 +46,9 @@ class RowLifecycleTest extends CustomOptionsStoreCase
         ];
     }
 
+    /**
+     * A posted row gets its list and sku on both versions.
+     */
     public function testAPostedRowGetsItsListAndSkuOnBothVersions(): void
     {
         ['item' => $item, 'sku' => $sku] = $this->postedRow();
@@ -51,6 +60,9 @@ class RowLifecycleTest extends CustomOptionsStoreCase
         self::assertSame([], $this->differences, implode("\n", $this->differences));
     }
 
+    /**
+     * An order read over the api and posted back keeps its list and its sku.
+     */
     public function testAnOrderReadOverTheApiAndPostedBackKeepsItsListAndItsSku(): void
     {
         ['item' => $item, 'sku' => $sku] = $this->postedRow();
@@ -79,6 +91,9 @@ class RowLifecycleTest extends CustomOptionsStoreCase
         self::assertSame([], $this->differences, implode("\n", $this->differences));
     }
 
+    /**
+     * The same unsaved order completed twice and saved twice is suffixed once.
+     */
     public function testTheSameUnsavedOrderCompletedTwiceAndSavedTwiceIsSuffixedOnce(): void
     {
         ['item' => $item, 'sku' => $sku] = $this->postedRow();
@@ -97,11 +112,18 @@ class RowLifecycleTest extends CustomOptionsStoreCase
         $this->expect('one row', 1, count($second));
         $this->expect('the sku after the first save', $sku, (string) $first[0]['sku']);
         $this->expect('the sku after the second save', $sku, (string) $second[0]['sku']);
-        $this->expect('the list after the second save', $this->options($first[0])['options'] ?? null, $this->options($second[0])['options'] ?? null);
+        $this->expect(
+            'the list after the second save',
+            $this->options($first[0])['options'] ?? null,
+            $this->options($second[0])['options'] ?? null,
+        );
         $this->expect('one entry per option', 2, count($this->options($second[0])['options'] ?? []));
         self::assertSame([], $this->differences, implode("\n", $this->differences));
     }
 
+    /**
+     * An invoice shows what the row shows and the row keeps it.
+     */
     public function testAnInvoiceShowsWhatTheRowShowsAndTheRowKeepsIt(): void
     {
         ['item' => $item, 'sku' => $sku] = $this->postedRow();
@@ -114,11 +136,16 @@ class RowLifecycleTest extends CustomOptionsStoreCase
         $after = $this->allRows($orderId)[0];
         $connection = $this->connection();
         $invoiceSku = (string) $connection->fetchOne(
-            $connection->select()->from($this->table('sales_invoice_item'), ['sku'])->where('parent_id = ?', $invoiceId),
+            $connection->select()->from($this->table('sales_invoice_item'), ['sku'])
+                ->where('parent_id = ?', $invoiceId),
         );
         $this->expect('the invoice item\'s sku', $sku, $invoiceSku);
         $this->expect('the row\'s sku after the invoice', $sku, (string) $after['sku']);
-        $this->expect('the row\'s list after the invoice', $this->options($before)['options'] ?? null, $this->options($after)['options'] ?? null);
+        $this->expect(
+            'the row\'s list after the invoice',
+            $this->options($before)['options'] ?? null,
+            $this->options($after)['options'] ?? null,
+        );
         self::assertSame([], $this->differences, implode("\n", $this->differences));
     }
 }

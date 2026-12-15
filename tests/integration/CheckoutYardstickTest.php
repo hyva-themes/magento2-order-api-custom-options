@@ -20,10 +20,12 @@ use PHPUnit\Framework\Attributes\DataProvider;
 class CheckoutYardstickTest extends CustomOptionsStoreCase
 {
     /**
+     * Makes the cushion of the spike.
+     *
      * Every option type, a reversed multiple choice, empty and hyphenated value skus, a percent price, HTML and an
      * ampersand in a text, a line break, a date, a date and time, and a time.
      *
-     * @return array{product: array{sku: string, id: int, name: string}, options: array<string, array<string, mixed>>}
+     * @return array
      */
     private function cushion(): array
     {
@@ -59,8 +61,11 @@ class CheckoutYardstickTest extends CustomOptionsStoreCase
     }
 
     /**
-     * @param array<string, array<string, mixed>> $o
-     * @return array<string, mixed>
+     * The cushion's storefront buy request.
+     *
+     * @param array $o
+     * @param bool $other
+     * @return array
      */
     private function cushionRequest(array $o, bool $other = false): array
     {
@@ -83,14 +88,27 @@ class CheckoutYardstickTest extends CustomOptionsStoreCase
                 (string) $o['Extras']['values']['Card'],
                 (string) $o['Extras']['values']['Gift box'],
             ],
-            $o['Tassels']['id'] => [(string) $o['Tassels']['values']['Long'], (string) $o['Tassels']['values']['Short']],
+            $o['Tassels']['id'] => [
+                (string) $o['Tassels']['values']['Long'],
+                (string) $o['Tassels']['values']['Short'],
+            ],
             $o['Care plan']['id'] => (string) $o['Care plan']['values']['Two years'],
             $o['Delivery day']['id'] => ['month' => '12', 'day' => '24', 'year' => '2026'],
-            $o['Pick-up slot']['id'] => ['month' => '12', 'day' => '24', 'year' => '2026', 'hour' => '2', 'minute' => '30', 'day_part' => 'pm'],
+            $o['Pick-up slot']['id'] => [
+                'month' => '12',
+                'day' => '24',
+                'year' => '2026',
+                'hour' => '2',
+                'minute' => '30',
+                'day_part' => 'pm',
+            ],
             $o['Call at']['id'] => ['hour' => '9', 'minute' => '5', 'day_part' => 'am'],
         ]];
     }
 
+    /**
+     * A posted row equals the checkouts row.
+     */
     public function testAPostedRowEqualsTheCheckoutsRow(): void
     {
         $this->setConfig('catalog/custom_options/time_format', '12h');
@@ -105,6 +123,9 @@ class CheckoutYardstickTest extends CustomOptionsStoreCase
         self::assertSame([], $this->differences, implode("\n", $this->differences));
     }
 
+    /**
+     * Two rows of one product each equal their checkout row and share nothing.
+     */
     public function testTwoRowsOfOneProductEachEqualTheirCheckoutRowAndShareNothing(): void
     {
         ['product' => $product, 'options' => $o] = $this->cushion();
@@ -114,19 +135,32 @@ class CheckoutYardstickTest extends CustomOptionsStoreCase
         ]));
         self::assertCount(2, $checkoutRows, 'the checkout keeps two rows');
 
-        $postedRows = $this->topRows($this->post([$this->itemLike($checkoutRows[0]), $this->itemLike($checkoutRows[1])]));
+        $postedRows = $this->topRows($this->post([
+            $this->itemLike($checkoutRows[0]),
+            $this->itemLike($checkoutRows[1]),
+        ]));
 
         $this->expectSameRow('first row', $checkoutRows[0], $postedRows[0]);
         $this->expectSameRow('second row', $checkoutRows[1], $postedRows[1]);
         $this->expect('first sku', (string) $checkoutRows[0]['sku'], (string) $postedRows[0]['sku']);
         $this->expect('second sku', (string) $checkoutRows[1]['sku'], (string) $postedRows[1]['sku']);
-        $cached = self::$objectManager->get(ProductRepositoryInterface::class)->getById($product['id'], false, $this->storeId());
-        $this->expect('the repository\'s product carries no chosen options', null, $cached->getCustomOption('option_ids'));
+        $cached = self::$objectManager->get(ProductRepositoryInterface::class)->getById(
+            $product['id'],
+            false,
+            $this->storeId(),
+        );
+        $this->expect(
+            'the repository\'s product carries no chosen options',
+            null,
+            $cached->getCustomOption('option_ids'),
+        );
         self::assertSame([], $this->differences, implode("\n", $this->differences));
     }
 
     /**
-     * @return array<string, array{0: string, 1: array<string, string>}>
+     * Both time formats with how the storefront posts 14:30.
+     *
+     * @return array
      */
     public static function timeFormats(): array
     {
@@ -137,7 +171,10 @@ class CheckoutYardstickTest extends CustomOptionsStoreCase
     }
 
     /**
-     * @param array<string, string> $time how the storefront form posts 14:30 in this store
+     * A date and time equals the checkouts in a store of either time format.
+     *
+     * @param string $format
+     * @param array $time how the storefront form posts 14:30 in this store
      */
     #[DataProvider('timeFormats')]
     public function testADateAndTimeEqualsTheCheckoutsInAStoreOfEitherTimeFormat(string $format, array $time): void
@@ -157,29 +194,52 @@ class CheckoutYardstickTest extends CustomOptionsStoreCase
 
         $this->expectSameRow('date and time, ' . $format, $checkoutRow, $postedRow);
         $entries = array_column($this->options($postedRow)['options'] ?? [], null, 'label');
-        $this->expect('the stored date and time', '2026-12-24 14:30:00', $entries['Pick-up slot']['option_value'] ?? null);
+        $this->expect(
+            'the stored date and time',
+            '2026-12-24 14:30:00',
+            $entries['Pick-up slot']['option_value'] ?? null,
+        );
         $this->expect('the stored time', '14:30:00', substr((string) ($entries['Call at']['option_value'] ?? ''), -8));
         self::assertSame([], $this->differences, implode("\n", $this->differences));
     }
 
+    /**
+     * A store views titles and locale equal the checkouts.
+     */
     public function testAStoreViewsTitlesAndLocaleEqualTheCheckouts(): void
     {
         $storeId = $this->storeId();
         $this->setStoreConfig('general/locale/code', 'nl_NL', $storeId);
         $product = $this->simpleWithOptions('Formatter translated', [
             ['title' => 'Monogram', 'type' => 'field', 'price' => 0.00],
-            ['title' => 'Embossing', 'type' => 'drop_down', 'values' => [['title' => 'Gold foil', 'price' => 0.00, 'sku' => 'G']]],
+            [
+                'title' => 'Embossing',
+                'type' => 'drop_down',
+                'values' => [['title' => 'Gold foil', 'price' => 0.00, 'sku' => 'G']],
+            ],
             ['title' => 'Delivery day', 'type' => 'date', 'price' => 0.00],
             ['title' => 'Pick-up slot', 'type' => 'date_time', 'price' => 0.00],
         ], 'simple', 30.0);
         $o = $this->readOptions($product['sku']);
         $this->titleInStore($storeId, $o['Monogram']['id'], 'Monogram (NL)');
-        $this->titleInStore($storeId, $o['Embossing']['id'], 'Opdruk', [$o['Embossing']['values']['Gold foil'] => 'Goudfolie']);
+        $this->titleInStore(
+            $storeId,
+            $o['Embossing']['id'],
+            'Opdruk',
+            [$o['Embossing']['values']['Gold foil'] => 'Goudfolie'],
+        );
         $checkoutRow = $this->topRows($this->checkout([[$product['id'], ['qty' => 1, 'options' => [
             $o['Monogram']['id'] => 'AB',
             $o['Embossing']['id'] => (string) $o['Embossing']['values']['Gold foil'],
             $o['Delivery day']['id'] => ['month' => '12', 'day' => '24', 'year' => '2026'],
-            $o['Pick-up slot']['id'] => ['month' => '12', 'day' => '24', 'year' => '2026', 'hour' => '2', 'minute' => '30', 'day_part' => 'pm'],
+            $o['Pick-up slot']['id'] => [
+                'month' => '12',
+                'day' => '24',
+                'year' => '2026',
+                'hour' => '2',
+                'minute' => '30',
+                'day_part' => 'pm',
+            ],
         ]]]], $storeId))[0];
 
         $postedRow = $this->topRows($this->post([$this->itemLike($checkoutRow)], $storeId))[0];
@@ -191,12 +251,19 @@ class CheckoutYardstickTest extends CustomOptionsStoreCase
         self::assertSame([], $this->differences, implode("\n", $this->differences));
     }
 
+    /**
+     * A configurable sold as its child gets the checkouts parent row options and sku.
+     */
     public function testAConfigurableSoldAsItsChildGetsTheCheckoutsParentRowOptionsAndSku(): void
     {
         $child = $this->simpleWithOptions('Formatter configurable child', [], 'simple', 40.0);
         $configurable = $this->configurableWithOptions('Formatter configurable', $child, [
             ['title' => 'Monogram', 'type' => 'field', 'price' => 5.00, 'max' => 3],
-            ['title' => 'Embossing', 'type' => 'drop_down', 'values' => [['title' => 'Gold foil', 'price' => 8.00, 'sku' => 'GOLD']]],
+            [
+                'title' => 'Embossing',
+                'type' => 'drop_down',
+                'values' => [['title' => 'Gold foil', 'price' => 8.00, 'sku' => 'GOLD']],
+            ],
         ]);
         if ($configurable === null) {
             self::markTestSkipped('the store has no global select attribute with values in the default attribute set');
@@ -204,7 +271,10 @@ class CheckoutYardstickTest extends CustomOptionsStoreCase
         $o = $this->readOptions($configurable['sku']);
         $parentRow = $this->topRows($this->checkout([[$configurable['id'], ['qty' => 1,
             'super_attribute' => [$configurable['attribute_id'] => $configurable['value_index']],
-            'options' => [$o['Monogram']['id'] => 'CFG', $o['Embossing']['id'] => (string) $o['Embossing']['values']['Gold foil']],
+            'options' => [
+                $o['Monogram']['id'] => 'CFG',
+                $o['Embossing']['id'] => (string) $o['Embossing']['values']['Gold foil'],
+            ],
         ]]]))[0];
 
         $postedRow = $this->topRows($this->post([$this->itemLike($parentRow, [
@@ -214,26 +284,43 @@ class CheckoutYardstickTest extends CustomOptionsStoreCase
             'name' => $child['name'],
         ])]))[0];
 
-        $this->expect('the options list', $this->options($parentRow)['options'] ?? null, $this->options($postedRow)['options'] ?? null);
+        $this->expect(
+            'the options list',
+            $this->options($parentRow)['options'] ?? null,
+            $this->options($postedRow)['options'] ?? null,
+        );
         $this->expect('the sku', (string) $parentRow['sku'], (string) $postedRow['sku']);
         self::assertSame([], $this->differences, implode("\n", $this->differences));
     }
 
+    /**
+     * A fixed sku bundle row equals the checkouts in options and sku.
+     */
     public function testAFixedSkuBundleRowEqualsTheCheckoutsInOptionsAndSku(): void
     {
         $this->expectBundleRow(false);
     }
 
+    /**
+     * A dynamic sku bundle row has the checkouts options and its sku up to the selection skus.
+     */
     public function testADynamicSkuBundleRowHasTheCheckoutsOptionsAndItsSkuUpToTheSelectionSkus(): void
     {
         $this->expectBundleRow(true);
     }
 
+    /**
+     * A sku over two hundred fifty five characters is stored as the checkout stores it.
+     */
     public function testASkuOverTwoHundredFiftyFiveCharactersIsStoredAsTheCheckoutStoresIt(): void
     {
         $product = $this->simpleWithOptions('Formatter long sku', [
             ['title' => 'Parts', 'type' => 'checkbox', 'values' => array_map(
-                static fn (int $n): array => ['title' => 'Part ' . $n, 'price' => 0.00, 'sku' => str_repeat((string) $n, 63) . 'X'],
+                static fn (int $n): array => [
+                    'title' => 'Part ' . $n,
+                    'price' => 0.00,
+                    'sku' => str_repeat((string) $n, 63) . 'X',
+                ],
                 [1, 2, 3, 4],
             )],
         ], 'simple', 10.0);
@@ -251,17 +338,26 @@ class CheckoutYardstickTest extends CustomOptionsStoreCase
     }
 
     /**
+     * Compares a posted bundle row with the checkout's.
+     *
      * With hyva-themes/magento2-order-api-bundles enabled, the bundle is posted with its components and linked;
      * its keys stay beside the options list. Without it, the bundle row is posted alone and formatted all the
      * same.
+     *
+     * @param bool $dynamicSku
      */
     private function expectBundleRow(bool $dynamicSku): void
     {
         $lamp = $this->simpleWithOptions('Formatter lamp ' . ($dynamicSku ? 'd' : 'f'), [], 'simple', 50.0);
         $book = $this->simpleWithOptions('Formatter book ' . ($dynamicSku ? 'd' : 'f'), [], 'simple', 10.0);
-        $bundle = $this->bundleWithOptions('Formatter set ' . ($dynamicSku ? 'dynamic' : 'fixed'), $dynamicSku, [$lamp, $book], [
+        $name = 'Formatter set ' . ($dynamicSku ? 'dynamic' : 'fixed');
+        $bundle = $this->bundleWithOptions($name, $dynamicSku, [$lamp, $book], [
             ['title' => 'Monogram', 'type' => 'field', 'price' => 3.00],
-            ['title' => 'Wrapping', 'type' => 'drop_down', 'values' => [['title' => 'Paper', 'price' => 1.00, 'sku' => 'WRAP']]],
+            [
+                'title' => 'Wrapping',
+                'type' => 'drop_down',
+                'values' => [['title' => 'Paper', 'price' => 1.00, 'sku' => 'WRAP']],
+            ],
         ]);
         $o = $this->readOptions($bundle['sku']);
         $selections = $this->bundleSelections($bundle['sku']);
@@ -269,7 +365,10 @@ class CheckoutYardstickTest extends CustomOptionsStoreCase
             'qty' => 1,
             'bundle_option' => array_column($selections, 'selection_id', 'option_id'),
             'bundle_option_qty' => array_fill_keys(array_column($selections, 'option_id'), 1),
-            'options' => [$o['Monogram']['id'] => 'BUN', $o['Wrapping']['id'] => (string) $o['Wrapping']['values']['Paper']],
+            'options' => [
+                $o['Monogram']['id'] => 'BUN',
+                $o['Wrapping']['id'] => (string) $o['Wrapping']['values']['Paper'],
+            ],
         ]]]);
         $bundleRow = $this->topRows($orderId)[0];
         $components = $this->childRows((int) $bundleRow['item_id']);
@@ -296,10 +395,18 @@ class CheckoutYardstickTest extends CustomOptionsStoreCase
         }
         $postedRow = $this->topRows($this->post($items))[0];
 
-        $this->expect('the options list', $this->options($bundleRow)['options'] ?? null, $this->options($postedRow)['options'] ?? null);
+        $this->expect(
+            'the options list',
+            $this->options($bundleRow)['options'] ?? null,
+            $this->options($postedRow)['options'] ?? null,
+        );
         if ($dynamicSku) {
             $selectionPart = '-' . implode('-', array_column($components, 'sku'));
-            $this->expect('the sku, up to the selection skus', (string) $bundleRow['sku'], $postedRow['sku'] . $selectionPart);
+            $this->expect(
+                'the sku, up to the selection skus',
+                (string) $bundleRow['sku'],
+                $postedRow['sku'] . $selectionPart,
+            );
         } else {
             $this->expect('the sku', (string) $bundleRow['sku'], (string) $postedRow['sku']);
         }
@@ -308,7 +415,11 @@ class CheckoutYardstickTest extends CustomOptionsStoreCase
             foreach (['bundle_options', 'product_calculations', 'shipment_type'] as $key) {
                 $this->expect('the bundles package\'s ' . $key . ' stays', true, array_key_exists($key, $posted));
             }
-            $this->expect('linked components', count($components), count($this->childRows((int) $postedRow['item_id'])));
+            $this->expect(
+                'linked components',
+                count($components),
+                count($this->childRows((int) $postedRow['item_id'])),
+            );
         }
         self::assertSame([], $this->differences, implode("\n", $this->differences));
     }
