@@ -20,22 +20,14 @@ use Magento\Catalog\Api\ProductRepositoryInterface;
 use Magento\Catalog\Model\Product\Action as ProductAction;
 use Magento\ConfigurableProduct\Helper\Product\Options\Factory as ConfigurableOptionsFactory;
 use Magento\Eav\Model\Config as EavConfig;
-use Magento\Authorization\Model\CompositeUserContext;
-use Magento\Authorization\Model\UserContextInterface;
 use Magento\Catalog\Model\Indexer\Product\Price\Processor as PriceIndexProcessor;
 use Magento\CatalogInventory\Model\Indexer\Stock\Processor as StockIndexProcessor;
-use Magento\Checkout\Api\Data\ShippingInformationInterfaceFactory;
-use Magento\Checkout\Api\PaymentInformationManagementInterface;
-use Magento\Checkout\Api\ShippingInformationManagementInterface;
-use Magento\Customer\Api\AddressRepositoryInterface;
 use Magento\Customer\Api\CustomerRepositoryInterface;
 use Magento\Customer\Api\Data\AddressInterface as CustomerAddressInterface;
 use Magento\Customer\Api\Data\CustomerInterface;
-use Magento\Framework\App\Area;
 use Magento\Framework\App\Config\ReinitableConfigInterface;
 use Magento\Framework\App\Config\Storage\WriterInterface as ConfigWriter;
 use Magento\Framework\App\ResourceConnection;
-use Magento\Framework\DataObject;
 use Magento\Framework\DB\Adapter\AdapterInterface;
 use Magento\Framework\Exception\LocalizedException;
 use Magento\Framework\Exception\NoSuchEntityException;
@@ -48,19 +40,12 @@ use Magento\InventoryApi\Api\Data\SourceItemInterface;
 use Magento\InventoryApi\Api\SourceItemsDeleteInterface;
 use Magento\InventoryApi\Api\SourceItemsSaveInterface;
 use Magento\InventoryIndexer\Indexer\SourceItem\SourceItemIndexer;
-use Magento\Quote\Api\CartRepositoryInterface;
-use Magento\Quote\Api\ChangeQuoteControlInterface;
-use Magento\Quote\Api\Data\AddressInterfaceFactory;
-use Magento\Quote\Api\Data\PaymentInterfaceFactory;
-use Magento\Quote\Model\ChangeQuoteControl;
-use Magento\Quote\Model\QuoteFactory;
 use Magento\Sales\Api\Data\OrderInterface;
 use Magento\Sales\Api\Data\OrderItemInterface;
 use Magento\Sales\Api\OrderItemRepositoryInterface;
 use Magento\Sales\Api\OrderRepositoryInterface;
 use Magento\Sales\Model\Order\ItemRepository;
 use Magento\Sales\Model\OrderRepository;
-use Magento\Store\Model\App\Emulation;
 use Magento\Store\Model\ScopeInterface;
 use Magento\Store\Model\StoreManagerInterface;
 use PHPUnit\Framework\TestCase;
@@ -86,33 +71,43 @@ abstract class CustomOptionsStoreCase extends TestCase
     protected const EMAIL = 'custom-options-proof@example.com';
 
     /**
-     * Columns of sales_order_item that differ between a checkout row and a posted row of the same sale, and why.
-     * Every other column the order API takes has to be equal.
+     * Why a row placed through the order API lacks the gift card keys of a checkout row.
      */
-    protected const EXPECTED_COLUMN_DIFFERENCES = [
-        'item_id' => 'another row',
-        'order_id' => 'another order',
-        'quote_item_id' => 'an order placed through the order API has no cart',
-        'created_at' => 'written when the row is saved',
-        'updated_at' => 'written when the row is saved',
-        'product_options' => 'compared decoded, key by key',
-    ];
+    private const GIFT_CARD_REASON = 'Adobe Commerce\'s Magento_GiftCard writes it on every row the checkout'
+        . ' converts from a cart (its plugin append_gift_card_data_to_order,'
+        . ' Magento\\GiftCard\\Model\\Plugin\\QuoteItem::afterConvert'
+        . ' on Magento\\Quote\\Model\\Quote\\Item\\ToOrderItem);'
+        . ' an order placed through the order API has no cart to convert';
 
     /**
-     * Keys of the decoded product_options.info_buyRequest the checkout writes and the order API does not, and why.
+     * The differences between a checkout row and a posted row of the same sale that every yardstick case accepts,
+     * each with its reason: columns of sales_order_item, keys of the decoded product_options and of its
+     * info_buyRequest. With CUSTOM_OPTIONS_PROOF_TRACE=1 each one found is printed with its reason. Besides these,
+     * a column the order API has no field for is accepted and printed. Anything else fails the case.
      */
-    protected const EXPECTED_BUY_REQUEST_DIFFERENCES = [
-        'uenc' => 'the storefront form\'s return address',
-        'product' => 'the storefront form\'s product field',
-        'item' => 'the storefront form\'s item field',
-        'related_product' => 'the storefront form\'s related products field',
-        'selected_configurable_option' => 'the storefront form\'s configurable field',
-        'super_attribute' => 'a configurable sold as its child has no configurable attributes in the post',
-        'options' => 'a list option is an array at checkout and the string the client posted through the order API;'
-            . ' a date or time is the storefront\'s input at checkout and the stored value through the order API',
-        'qty' => 'a number at checkout and the ordered quantity Magento rebuilds through the order API',
-        'giftcard_amount' => 'Adobe Commerce\'s gift card module writes it at checkout only',
-        'giftcard_message' => 'Adobe Commerce\'s gift card module writes it at checkout only',
+    protected const ACCEPTED_DIFFERENCES = [
+        'column item_id' => 'another row',
+        'column order_id' => 'another order',
+        'column quote_item_id' => 'an order placed through the order API has no cart',
+        'column created_at' => 'written when the row is saved',
+        'column updated_at' => 'written when the row is saved',
+        'column product_options' => 'compared decoded, key by key',
+        'product_options.giftcard_lifetime' => self::GIFT_CARD_REASON,
+        'product_options.giftcard_is_redeemable' => self::GIFT_CARD_REASON,
+        'product_options.giftcard_email_template' => self::GIFT_CARD_REASON,
+        'product_options.giftcard_type' => self::GIFT_CARD_REASON,
+        'info_buyRequest.uenc' => 'the storefront form\'s return address',
+        'info_buyRequest.product' => 'the storefront form\'s product field',
+        'info_buyRequest.item' => 'the storefront form\'s item field',
+        'info_buyRequest.related_product' => 'the storefront form\'s related products field',
+        'info_buyRequest.selected_configurable_option' => 'the storefront form\'s configurable field',
+        'info_buyRequest.super_attribute' => 'a configurable sold as its child has no configurable attributes in the'
+            . ' post',
+        'info_buyRequest.options' => 'a list option is an array at checkout and the string the client posted'
+            . ' through the order API; a date or time is the storefront form\'s input at checkout and the stored'
+            . ' value through the order API',
+        'info_buyRequest.qty' => 'a number at checkout and the ordered quantity Magento rebuilds through the order'
+            . ' API',
     ];
 
     /**
@@ -481,10 +476,11 @@ abstract class CustomOptionsStoreCase extends TestCase
     // ---- selling: Magento's checkout
 
     /**
-     * Places an order through Magento's checkout.
+     * Places an order through Magento's checkout, as a storefront request does.
      *
-     * The proof customer's cart, made as that customer and placed with Magento's own checkout calls, as a
-     * storefront request of the store view runs them: in its frontend environment, with its locale.
+     * The order is placed by tests/integration/storefront-checkout.php, started as a process of its own in the
+     * frontend area: the product page's form is read by the classes the storefront uses there. In this
+     * process (the REST area) Magento uses its Web API class for dates and times, which reads another form.
      *
      * @param array $lines product id and buy request per line
      * @param int|null $storeId
@@ -492,145 +488,30 @@ abstract class CustomOptionsStoreCase extends TestCase
      */
     protected function checkout(array $lines, ?int $storeId = null): int
     {
-        $storeId ??= $this->storeId();
-        $customerId = $this->customerId();
-        $emulation = self::$objectManager->create(Emulation::class);
-        $emulation->startEnvironmentEmulation($storeId, Area::AREA_FRONTEND, true);
-        try {
-            $orderId = $this->asCustomer(
-                $customerId,
-                fn (): int => $this->placeAtCheckout($lines, $storeId, $customerId),
-            );
-        } finally {
-            $emulation->stopEnvironmentEmulation();
+        $job = ['store_id' => $storeId ?? $this->storeId(), 'customer_id' => $this->customerId(), 'lines' => $lines];
+        $command = [PHP_BINARY, __DIR__ . '/storefront-checkout.php', base64_encode((string) json_encode($job))];
+        // phpcs:ignore Magento2.Security.InsecureFunction -- the storefront checkout runs in a process of its own
+        $process = proc_open($command, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        self::assertIsResource($process, 'the storefront checkout starts');
+        $out = (string) stream_get_contents($pipes[1]);
+        $err = (string) stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        // phpcs:ignore Magento2.Security.InsecureFunction -- the storefront checkout runs in a process of its own
+        $code = proc_close($process);
+        $result = null;
+        foreach (explode("\n", $out) as $line) {
+            if (str_starts_with($line, StorefrontCheckout::RESULT)) {
+                $result = json_decode(substr($line, strlen(StorefrontCheckout::RESULT)), true);
+            }
         }
+        $said = sprintf(' (exit %d) %s %s', $code, trim($out), trim($err));
+        self::assertIsArray($result, 'the storefront checkout answers' . $said);
+        $refusal = (string) ($result['error'] ?? '');
+        self::assertArrayNotHasKey('error', $result, 'the storefront checkout places the order: ' . $refusal);
         $this->forgetLoadedOrders();
-        return $orderId;
-    }
-
-    /**
-     * Places the customer's cart: the lines, the default addresses, flat rate and Check / Money order.
-     *
-     * @param array $lines
-     * @param int $storeId
-     * @param int $customerId
-     * @return int
-     */
-    private function placeAtCheckout(array $lines, int $storeId, int $customerId): int
-    {
-        $quotes = self::$objectManager->get(CartRepositoryInterface::class);
-        try {
-            $open = $quotes->getActiveForCustomer($customerId);
-            $open->setIsActive(false);
-            $quotes->save($open);
-        } catch (NoSuchEntityException) {
-            // no cart open
-        }
-        $customer = self::$objectManager->get(CustomerRepositoryInterface::class)->getById($customerId);
-        $store = self::$objectManager->get(StoreManagerInterface::class)->getStore($storeId);
-        $quote = self::$objectManager->get(QuoteFactory::class)->create();
-        $quote->setStore($store);
-        $quote->setStoreId($storeId);
-        $quote->setIsActive(true);
-        $quote->assignCustomer($customer);
-        $quote->setCustomerIsGuest(0);
-        $quotes->save($quote);
-        $cartId = (int) $quote->getId();
-        $quote = $quotes->get($cartId);
-        $products = self::$objectManager->get(ProductRepositoryInterface::class);
-        foreach ($lines as [$productId, $buyRequest]) {
-            $products->cleanCache();
-            $added = $quote->addProduct(
-                $products->getById($productId, false, $storeId, true),
-                new DataObject($buyRequest),
-            );
-            $refusal = is_string($added) ? $added : '';
-            self::assertIsObject($added, 'the cart takes product ' . $productId . ': ' . $refusal);
-        }
-        $quotes->save($quote);
-        $addresses = self::$objectManager->get(AddressRepositoryInterface::class);
-        $factory = self::$objectManager->get(AddressInterfaceFactory::class);
-        $shipping = $factory->create();
-        $shipping->importCustomerAddressData($addresses->getById((int) $customer->getDefaultShipping()));
-        $billing = $factory->create();
-        $billing->importCustomerAddressData($addresses->getById((int) $customer->getDefaultBilling()));
-        $information = self::$objectManager->get(ShippingInformationInterfaceFactory::class)->create();
-        $information->setShippingAddress($shipping)->setBillingAddress($billing)
-            ->setShippingCarrierCode('flatrate')->setShippingMethodCode('flatrate');
-        self::$objectManager->get(ShippingInformationManagementInterface::class)
-            ->saveAddressInformation($cartId, $information);
-        $payment = self::$objectManager->get(PaymentInterfaceFactory::class)->create();
-        $payment->setMethod('checkmo');
-        return (int) self::$objectManager->get(PaymentInformationManagementInterface::class)
-            ->savePaymentInformationAndPlaceOrder($cartId, $payment, $billing);
-    }
-
-    /**
-     * Runs a call as the customer, as a storefront request of a signed-in customer has it.
-     *
-     * The shared user context answers for the customer, and so does the cart's change control when it holds
-     * a context of its own. Both are put back after the call.
-     *
-     * @param int $customerId
-     * @param callable $call
-     * @return mixed
-     */
-    private function asCustomer(int $customerId, callable $call): mixed
-    {
-        $context = new class ($customerId) implements UserContextInterface {
-            /**
-             * Holds the customer id.
-             *
-             * @param int $id
-             */
-            public function __construct(private readonly int $id)
-            {
-            }
-
-            /**
-             * The customer id.
-             *
-             * @return int
-             */
-            public function getUserId()
-            {
-                return $this->id;
-            }
-
-            /**
-             * A customer.
-             *
-             * @return int
-             */
-            public function getUserType()
-            {
-                return self::USER_TYPE_CUSTOMER;
-            }
-        };
-        $undo = [];
-        $composite = self::$objectManager->get(UserContextInterface::class);
-        if ($composite instanceof CompositeUserContext) {
-            $chosen = new \ReflectionProperty(CompositeUserContext::class, 'chosenUserContext');
-            $was = $chosen->getValue($composite);
-            $chosen->setValue($composite, $context);
-            $undo[] = static fn () => $chosen->setValue($composite, $was);
-        }
-        $control = self::$objectManager->get(ChangeQuoteControlInterface::class);
-        if ($control instanceof ChangeQuoteControl) {
-            $held = new \ReflectionProperty(ChangeQuoteControl::class, 'userContext');
-            $wasHeld = $held->getValue($control);
-            if ($wasHeld !== $composite || !$composite instanceof CompositeUserContext) {
-                $held->setValue($control, $context);
-                $undo[] = static fn () => $held->setValue($control, $wasHeld);
-            }
-        }
-        try {
-            return $call();
-        } finally {
-            foreach (array_reverse($undo) as $step) {
-                $step();
-            }
-        }
+        self::$objectManager->get(ReinitableConfigInterface::class)->reinit();
+        return (int) $result['order_id'];
     }
 
     /**
@@ -805,6 +686,10 @@ abstract class CustomOptionsStoreCase extends TestCase
      * The row a client posts for the same sale as a checkout row: every field of the checkout's row the order API
      * takes, the product's own sku, and the options as the checkout's row stored them.
      *
+     * A field the checkout leaves empty is posted as null. Left out, the column gets its database default
+     * instead: base_cost (the product's cost at checkout) and qty_backordered default to 0 where the checkout
+     * stores NULL.
+     *
      * @param array $checkoutRow
      * @param array $replace fields to post otherwise
      * @return array
@@ -818,7 +703,7 @@ abstract class CustomOptionsStoreCase extends TestCase
         ];
         $item = [];
         foreach ($checkoutRow as $column => $value) {
-            if ($value === null || !isset($fields[$column]) || in_array($column, $leftOut, true) || is_array($value)) {
+            if (!isset($fields[$column]) || in_array($column, $leftOut, true) || is_array($value)) {
                 continue;
             }
             $item[$column] = $value;
@@ -1042,7 +927,12 @@ abstract class CustomOptionsStoreCase extends TestCase
      */
     protected function expectSameRow(string $case, array $checkoutRow, array $postedRow, array $alsoExpected = []): void
     {
-        $expected = self::EXPECTED_COLUMN_DIFFERENCES + $alsoExpected;
+        $expected = $alsoExpected;
+        foreach (self::ACCEPTED_DIFFERENCES as $what => $why) {
+            if (str_starts_with($what, 'column ')) {
+                $expected[substr($what, 7)] = $why;
+            }
+        }
         $apiFields = array_flip(array_values((new \ReflectionClass(OrderItemInterface::class))->getConstants()));
         foreach ($checkoutRow as $column => $value) {
             $posted = $postedRow[$column] ?? null;
@@ -1082,6 +972,17 @@ abstract class CustomOptionsStoreCase extends TestCase
             if (in_array($key, ['options', 'info_buyRequest'], true)) {
                 continue;
             }
+            if (($checkout[$key] ?? null) === ($posted[$key] ?? null)) {
+                continue;
+            }
+            if (isset(self::ACCEPTED_DIFFERENCES['product_options.' . $key])) {
+                $this->note($case, sprintf(
+                    'product_options.%s differs, expected: %s',
+                    $key,
+                    self::ACCEPTED_DIFFERENCES['product_options.' . $key],
+                ));
+                continue;
+            }
             $this->expect($case . ': product_options.' . $key, $checkout[$key] ?? null, $posted[$key] ?? null);
         }
         $checkoutRequest = $checkout['info_buyRequest'] ?? [];
@@ -1090,11 +991,11 @@ abstract class CustomOptionsStoreCase extends TestCase
             if (($checkoutRequest[$key] ?? null) == ($postedRequest[$key] ?? null)) {
                 continue;
             }
-            if (isset(self::EXPECTED_BUY_REQUEST_DIFFERENCES[$key])) {
+            if (isset(self::ACCEPTED_DIFFERENCES['info_buyRequest.' . $key])) {
                 $this->note($case, sprintf(
                     'info_buyRequest.%s differs, expected: %s',
                     $key,
-                    self::EXPECTED_BUY_REQUEST_DIFFERENCES[$key],
+                    self::ACCEPTED_DIFFERENCES['info_buyRequest.' . $key],
                 ));
                 continue;
             }

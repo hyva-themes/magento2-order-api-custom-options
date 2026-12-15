@@ -10,6 +10,10 @@ declare(strict_types=1);
 namespace Hyva\OrderApiCustomOptions\Test\Integration;
 
 use Magento\Catalog\Api\ProductRepositoryInterface;
+use Magento\Catalog\Model\Product\Option\Type\Date as DateOption;
+use Magento\Catalog\Model\Webapi\Product\Option\Type\Date as WebapiDateOption;
+use Magento\Framework\App\Area;
+use Magento\Framework\App\State;
 use Magento\Framework\Registry;
 
 /**
@@ -73,24 +77,41 @@ class FallbackTest extends CustomOptionsStoreCase
     }
 
     /**
-     * A valid date is formatted by core.
+     * Dates and times are formatted by the date class of the area the package runs in.
+     *
+     * A REST request runs in the webapi_rest area, where Magento gives its Web API class for dates and times
+     * (Magento\Catalog\Model\Webapi\Product\Option\Type\Date) in place of the storefront's. This process runs in
+     * that area too; the posted values are formatted all the same, and stored as posted.
      */
-    public function testAValidDateIsFormattedByCore(): void
+    public function testDatesAndTimesAreFormattedInTheRestAreasOwnDateClass(): void
     {
         $product = $this->simpleWithOptions('Dated voucher', [
             ['title' => 'Valid from', 'type' => 'date', 'price' => 0.00, 'sku' => 'VF'],
+            ['title' => 'Pick-up slot', 'type' => 'date_time', 'price' => 0.00, 'sku' => 'PS'],
+            ['title' => 'Call at', 'type' => 'time', 'price' => 0.00],
         ]);
         $o = $this->readOptions($product['sku']);
+        $area = self::$objectManager->get(State::class)->getAreaCode();
+        $dateClass = self::$objectManager->create(DateOption::class);
+        $posted = [
+            $o['Valid from']['id'] => '2026-12-24 00:00:00',
+            $o['Pick-up slot']['id'] => '2026-12-24 14:30:00',
+            $o['Call at']['id'] => '2026-12-15 09:05:00',
+        ];
 
-        $row = $this->topRows($this->post([$this->plainItem(
-            $product,
-            [$o['Valid from']['id'] => '2026-12-24 00:00:00'],
-        )]))[0];
+        $row = $this->topRows($this->post([$this->plainItem($product, $posted)]))[0];
 
-        $entry = $this->options($row)['options'][0] ?? [];
-        $this->expect('the stored value', '2026-12-24 00:00:00', $entry['option_value'] ?? null);
-        $this->expect('the type', 'date', $entry['option_type'] ?? null);
-        $this->expect('the sku', $product['sku'] . '-VF', (string) $row['sku']);
+        $this->expect('the area', Area::AREA_WEBAPI_REST, $area);
+        $this->expect('the area\'s date class is the Web API one', true, $dateClass instanceof WebapiDateOption);
+        $entries = $this->options($row)['options'] ?? [];
+        $this->expect('one entry per option', 3, count($entries));
+        $this->expect('the stored values', array_values($posted), array_column($entries, 'option_value'));
+        $this->expect('the types', ['date', 'date_time', 'time'], array_column($entries, 'option_type'));
+        foreach ($entries as $entry) {
+            $this->expect($entry['label'] . ': a value is shown', true, (string) $entry['value'] !== '');
+            $this->expect($entry['label'] . ': printed as shown', $entry['value'], $entry['print_value']);
+        }
+        $this->expect('the sku', $product['sku'] . '-VF-PS', (string) $row['sku']);
         self::assertSame([], $this->differences, implode("\n", $this->differences));
     }
 

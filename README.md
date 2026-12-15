@@ -152,7 +152,23 @@ The module lets Magento's own code make the list and the sku. Where it does some
 - **A dynamic bundle's selection skus** aren't appended, see [Bundles](#bundles).
 - **File options** aren't formatted yet. On the checkout, a file is uploaded to the cart first and its row links to a download that reads the cart. An order created through the API has no cart, so this needs its own transport.
 
-What still differs between a checkout row and a row posted through the API, with or without this module: a posted row has no `quote_item_id`, its buy request lacks the storefront form's own fields, and a Checkbox or Multiple Select is a string in the buy request where the checkout stores a list.
+### What still differs from a checkout row
+
+The integration tests compare a row posted through the API with the checkout's row of the same sale, column by column and key by key. These differences remain, with or without this module:
+
+| Where | What | Why |
+|---|---|---|
+| column | `item_id`, `order_id` | another row of another order |
+| column | `quote_item_id` | an order placed through the order API has no cart |
+| column | `created_at`, `updated_at` | written when the row is saved |
+| column | any column the order API has no field for | the client can't send it |
+| `product_options` | `giftcard_lifetime`, `giftcard_is_redeemable`, `giftcard_email_template`, `giftcard_type` | Adobe Commerce only. `Magento_GiftCard` writes them on every row the checkout converts from a cart, in its plugin `append_gift_card_data_to_order` (`Magento\GiftCard\Model\Plugin\QuoteItem::afterConvert` on `Magento\Quote\Model\Quote\Item\ToOrderItem`). An order placed through the API has no cart to convert. |
+| `info_buyRequest` | `uenc`, `product`, `item`, `related_product`, `selected_configurable_option` | fields of the storefront's product form |
+| `info_buyRequest` | `super_attribute` | a configurable sold as its child carries no configurable attributes |
+| `info_buyRequest` | `options` | a Checkbox or Multiple Select is a list at checkout and the posted string through the API; a date or time is the form's input at checkout and the stored value through the API |
+| `info_buyRequest` | `qty` | a number at checkout, the ordered quantity Magento rebuilds through the API |
+
+Two columns depend on what the client posts. The checkout stores the product's cost in `base_cost`, and `NULL` when the product has none, and `NULL` in `qty_backordered` unless the line was backordered. A client that leaves them out gets the column's default, 0. Post them as the checkout would: `"base_cost"` with the product's cost or `null`, `"qty_backordered": null`.
 
 ## For module developers: where it runs
 
@@ -188,7 +204,7 @@ With DDEV, from the store root: `ddev exec "cd <path to this package> && php php
 
 What they do:
 
-- They make products of their own with custom options, sell each once through Magento's checkout and once through the order API, and compare the two rows column by column and in their product options.
+- They make products of their own with custom options, sell each once through Magento's checkout and once through the order API, and compare the two rows column by column and in their product options. The checkout order is placed by `tests/integration/storefront-checkout.php`, started as a process of its own in the frontend area, so the product page's form is read by the storefront's own classes. In the REST area Magento reads dates and times with its Web API class, which takes another form.
 - They post orders through Magento's own request handling and the order repository, read them back the way `GET /V1/orders/{id}` does, post them back, and invoice them.
 - They place the checkout orders as the customer `custom-options-proof@example.com`, made on the first run and kept. With Magento Inventory, each product gets its stock on the first source of the website's stock and nowhere else, and the stock index is rebuilt for it (in full after a bundle or configurable is made).
 - They switch on flat rate shipping and Check / Money order, and change the time format and a store view's locale for single cases. All of it is put back after each case.
