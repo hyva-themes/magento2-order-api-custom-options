@@ -20,6 +20,17 @@ use Magento\Catalog\Api\ProductRepositoryInterface;
 use Magento\Catalog\Model\Product\Action as ProductAction;
 use Magento\ConfigurableProduct\Helper\Product\Options\Factory as ConfigurableOptionsFactory;
 use Magento\Eav\Model\Config as EavConfig;
+use Magento\Authorization\Model\CompositeUserContext;
+use Magento\Authorization\Model\UserContextInterface;
+use Magento\Catalog\Model\Indexer\Product\Price\Processor as PriceIndexProcessor;
+use Magento\CatalogInventory\Model\Indexer\Stock\Processor as StockIndexProcessor;
+use Magento\Checkout\Api\Data\ShippingInformationInterfaceFactory;
+use Magento\Checkout\Api\PaymentInformationManagementInterface;
+use Magento\Checkout\Api\ShippingInformationManagementInterface;
+use Magento\Customer\Api\AddressRepositoryInterface;
+use Magento\Customer\Api\CustomerRepositoryInterface;
+use Magento\Customer\Api\Data\AddressInterface as CustomerAddressInterface;
+use Magento\Customer\Api\Data\CustomerInterface;
 use Magento\Framework\App\Area;
 use Magento\Framework\App\Config\ReinitableConfigInterface;
 use Magento\Framework\App\Config\Storage\WriterInterface as ConfigWriter;
@@ -27,14 +38,22 @@ use Magento\Framework\App\ResourceConnection;
 use Magento\Framework\DataObject;
 use Magento\Framework\DB\Adapter\AdapterInterface;
 use Magento\Framework\Exception\LocalizedException;
+use Magento\Framework\Exception\NoSuchEntityException;
 use Magento\Framework\Module\Manager as ModuleManager;
 use Magento\Framework\ObjectManagerInterface;
 use Magento\Framework\Registry;
 use Magento\Framework\Webapi\ServiceInputProcessor;
 use Magento\Framework\Webapi\ServiceOutputProcessor;
+use Magento\InventoryApi\Api\Data\SourceItemInterface;
+use Magento\InventoryApi\Api\SourceItemsDeleteInterface;
+use Magento\InventoryApi\Api\SourceItemsSaveInterface;
+use Magento\InventoryIndexer\Indexer\SourceItem\SourceItemIndexer;
 use Magento\Quote\Api\CartRepositoryInterface;
+use Magento\Quote\Api\ChangeQuoteControlInterface;
+use Magento\Quote\Api\Data\AddressInterfaceFactory;
+use Magento\Quote\Api\Data\PaymentInterfaceFactory;
+use Magento\Quote\Model\ChangeQuoteControl;
 use Magento\Quote\Model\QuoteFactory;
-use Magento\Quote\Model\QuoteManagement;
 use Magento\Sales\Api\Data\OrderInterface;
 use Magento\Sales\Api\Data\OrderItemInterface;
 use Magento\Sales\Api\OrderItemRepositoryInterface;
@@ -50,8 +69,9 @@ use PHPUnit\Framework\TestCase;
  * A live store with the module installed, products of the tests' own with custom options, and two ways to sell
  * them: Magento's checkout, and the order API.
  *
- * The checkout order goes through checkout's own code (a cart, then QuoteManagement::submit), run as a
- * storefront request of the store view runs: in its frontend environment, with its locale. The posted order
+ * The checkout order is the proof customer's cart, made as that customer and placed through checkout's own
+ * calls, run as a storefront request of the store view runs: in its frontend environment, with its locale. The
+ * products are enabled, in stock at the source the website's stock sells from, and indexed. The posted order
  * starts as the array a REST client posts and goes through Magento's own request deserialization
  * (ServiceInputProcessor) and the order repository's save, with this module's plugin in place. The posted row
  * copies every field the order API takes from the checkout's row and names the options as the checkout's row
@@ -153,6 +173,7 @@ abstract class CustomOptionsStoreCase extends TestCase
                 } catch (\Throwable) {
                     // already gone: a case deleted it
                 }
+                self::forgetInventoryRows($sku);
             }
         } finally {
             $registry->unregister('isSecureArea');
@@ -215,8 +236,8 @@ abstract class CustomOptionsStoreCase extends TestCase
                 $product->setWeight(1);
             }
             $product->setStockData([
-                'use_config_manage_stock' => 0,
-                'manage_stock' => 0,
+                'use_config_manage_stock' => 1,
+                'manage_stock' => 1,
                 'is_in_stock' => 1,
                 'qty' => 100,
             ]);
@@ -227,6 +248,9 @@ abstract class CustomOptionsStoreCase extends TestCase
             return (int) self::$objectManager->get(ProductRepositoryInterface::class)->save($product)->getId();
         });
         self::$madeSkus[] = $sku;
+        $this->enable([$id]);
+        $this->stockAtTheSalesSource($sku);
+        $this->reindex([$id], [$sku], false);
         return ['sku' => $sku, 'id' => $id, 'name' => $name];
     }
 
@@ -255,7 +279,7 @@ abstract class CustomOptionsStoreCase extends TestCase
             $product->setData('shipment_type', 0);
             $product->setPrice(70.0);
             $product->setWeight(1);
-            $product->setStockData(['use_config_manage_stock' => 0, 'manage_stock' => 0, 'is_in_stock' => 1]);
+            $product->setStockData(['use_config_manage_stock' => 1, 'is_in_stock' => 1]);
             $bundleOptions = [];
             foreach (array_values($components) as $position => $component) {
                 $link = self::$objectManager->create(LinkInterface::class);
@@ -281,6 +305,12 @@ abstract class CustomOptionsStoreCase extends TestCase
             );
         }
         self::$objectManager->get(ProductRepositoryInterface::class)->cleanCache();
+        $this->enable([$id]);
+        $this->reindex(
+            array_merge([$id], array_column($components, 'id')),
+            array_column($components, 'sku'),
+            true,
+        );
         return ['sku' => $sku, 'id' => $id, 'name' => $name];
     }
 
@@ -314,7 +344,7 @@ abstract class CustomOptionsStoreCase extends TestCase
                 ->setName($name)->setStatus(1)->setVisibility(4)->setWebsiteIds([$this->websiteId()]);
             $product->setData('url_key', $sku);
             $product->setCustomAttribute('tax_class_id', 2);
-            $product->setStockData(['use_config_manage_stock' => 0, 'manage_stock' => 0, 'is_in_stock' => 1]);
+            $product->setStockData(['use_config_manage_stock' => 1, 'is_in_stock' => 1]);
             $configurable = self::$objectManager->get(ConfigurableOptionsFactory::class)->create([[
                 'attribute_id' => (int) $chosen['attribute_id'],
                 'code' => $chosen['attribute_code'],
@@ -332,6 +362,8 @@ abstract class CustomOptionsStoreCase extends TestCase
             return (int) self::$objectManager->get(ProductRepositoryInterface::class)->save($product)->getId();
         });
         self::$madeSkus[] = $sku;
+        $this->enable([$id, $child['id']]);
+        $this->reindex([$id, $child['id']], [$child['sku']], true);
         return ['sku' => $sku, 'id' => $id, 'name' => $name,
             'attribute_id' => (int) $chosen['attribute_id'], 'value_index' => (int) $chosen['option_id']];
     }
@@ -451,8 +483,8 @@ abstract class CustomOptionsStoreCase extends TestCase
     /**
      * Places an order through Magento's checkout.
      *
-     * An order placed through checkout's own code, as a guest of the store view, as a storefront request of
-     * that store view runs it.
+     * The proof customer's cart, made as that customer and placed with Magento's own checkout calls, as a
+     * storefront request of the store view runs them: in its frontend environment, with its locale.
      *
      * @param array $lines product id and buy request per line
      * @param int|null $storeId
@@ -461,10 +493,14 @@ abstract class CustomOptionsStoreCase extends TestCase
     protected function checkout(array $lines, ?int $storeId = null): int
     {
         $storeId ??= $this->storeId();
+        $customerId = $this->customerId();
         $emulation = self::$objectManager->create(Emulation::class);
         $emulation->startEnvironmentEmulation($storeId, Area::AREA_FRONTEND, true);
         try {
-            $orderId = $this->placeAtCheckout($lines, $storeId);
+            $orderId = $this->asCustomer(
+                $customerId,
+                fn (): int => $this->placeAtCheckout($lines, $storeId, $customerId),
+            );
         } finally {
             $emulation->stopEnvironmentEmulation();
         }
@@ -473,24 +509,34 @@ abstract class CustomOptionsStoreCase extends TestCase
     }
 
     /**
-     * Places the order through a guest cart.
+     * Places the customer's cart: the lines, the default addresses, flat rate and Check / Money order.
      *
      * @param array $lines
      * @param int $storeId
+     * @param int $customerId
+     * @return int
      */
-    private function placeAtCheckout(array $lines, int $storeId): int
+    private function placeAtCheckout(array $lines, int $storeId, int $customerId): int
     {
-        $address = $this->address();
+        $quotes = self::$objectManager->get(CartRepositoryInterface::class);
+        try {
+            $open = $quotes->getActiveForCustomer($customerId);
+            $open->setIsActive(false);
+            $quotes->save($open);
+        } catch (NoSuchEntityException) {
+            // no cart open
+        }
+        $customer = self::$objectManager->get(CustomerRepositoryInterface::class)->getById($customerId);
+        $store = self::$objectManager->get(StoreManagerInterface::class)->getStore($storeId);
         $quote = self::$objectManager->get(QuoteFactory::class)->create();
-        $quote->setStoreId($storeId)
-            ->setIsActive(true)
-            ->setIsMultiShipping(0)
-            ->setCheckoutMethod('guest')
-            ->setCustomerIsGuest(true)
-            ->setCustomerGroupId(0)
-            ->setCustomerEmail(self::EMAIL)
-            ->setCustomerFirstname($address['firstname'])
-            ->setCustomerLastname($address['lastname']);
+        $quote->setStore($store);
+        $quote->setStoreId($storeId);
+        $quote->setIsActive(true);
+        $quote->assignCustomer($customer);
+        $quote->setCustomerIsGuest(0);
+        $quotes->save($quote);
+        $cartId = (int) $quote->getId();
+        $quote = $quotes->get($cartId);
         $products = self::$objectManager->get(ProductRepositoryInterface::class);
         foreach ($lines as [$productId, $buyRequest]) {
             $products->cleanCache();
@@ -498,21 +544,252 @@ abstract class CustomOptionsStoreCase extends TestCase
                 $products->getById($productId, false, $storeId, true),
                 new DataObject($buyRequest),
             );
-            self::assertIsObject(
-                $added,
-                'the cart takes product ' . $productId . ': ' . (is_string($added) ? $added : ''),
-            );
+            $refusal = is_string($added) ? $added : '';
+            self::assertIsObject($added, 'the cart takes product ' . $productId . ': ' . $refusal);
         }
-        $quote->getBillingAddress()->addData($address);
-        $quote->getShippingAddress()->addData($address)
-            ->setShippingMethod('flatrate_flatrate')
-            ->setCollectShippingRates(true);
-        $quote->getPayment()->setMethod('checkmo');
-        $quote->collectTotals();
-        self::$objectManager->get(CartRepositoryInterface::class)->save($quote);
-        $order = self::$objectManager->get(QuoteManagement::class)->submit($quote);
-        self::assertNotNull($order, 'checkout places the order');
-        return (int) $order->getEntityId();
+        $quotes->save($quote);
+        $addresses = self::$objectManager->get(AddressRepositoryInterface::class);
+        $factory = self::$objectManager->get(AddressInterfaceFactory::class);
+        $shipping = $factory->create();
+        $shipping->importCustomerAddressData($addresses->getById((int) $customer->getDefaultShipping()));
+        $billing = $factory->create();
+        $billing->importCustomerAddressData($addresses->getById((int) $customer->getDefaultBilling()));
+        $information = self::$objectManager->get(ShippingInformationInterfaceFactory::class)->create();
+        $information->setShippingAddress($shipping)->setBillingAddress($billing)
+            ->setShippingCarrierCode('flatrate')->setShippingMethodCode('flatrate');
+        self::$objectManager->get(ShippingInformationManagementInterface::class)
+            ->saveAddressInformation($cartId, $information);
+        $payment = self::$objectManager->get(PaymentInterfaceFactory::class)->create();
+        $payment->setMethod('checkmo');
+        return (int) self::$objectManager->get(PaymentInformationManagementInterface::class)
+            ->savePaymentInformationAndPlaceOrder($cartId, $payment, $billing);
+    }
+
+    /**
+     * Runs a call as the customer, as a storefront request of a signed-in customer has it.
+     *
+     * The shared user context answers for the customer, and so does the cart's change control when it holds
+     * a context of its own. Both are put back after the call.
+     *
+     * @param int $customerId
+     * @param callable $call
+     * @return mixed
+     */
+    private function asCustomer(int $customerId, callable $call): mixed
+    {
+        $context = new class ($customerId) implements UserContextInterface {
+            /**
+             * Holds the customer id.
+             *
+             * @param int $id
+             */
+            public function __construct(private readonly int $id)
+            {
+            }
+
+            /**
+             * The customer id.
+             *
+             * @return int
+             */
+            public function getUserId()
+            {
+                return $this->id;
+            }
+
+            /**
+             * A customer.
+             *
+             * @return int
+             */
+            public function getUserType()
+            {
+                return self::USER_TYPE_CUSTOMER;
+            }
+        };
+        $undo = [];
+        $composite = self::$objectManager->get(UserContextInterface::class);
+        if ($composite instanceof CompositeUserContext) {
+            $chosen = new \ReflectionProperty(CompositeUserContext::class, 'chosenUserContext');
+            $was = $chosen->getValue($composite);
+            $chosen->setValue($composite, $context);
+            $undo[] = static fn () => $chosen->setValue($composite, $was);
+        }
+        $control = self::$objectManager->get(ChangeQuoteControlInterface::class);
+        if ($control instanceof ChangeQuoteControl) {
+            $held = new \ReflectionProperty(ChangeQuoteControl::class, 'userContext');
+            $wasHeld = $held->getValue($control);
+            if ($wasHeld !== $composite || !$composite instanceof CompositeUserContext) {
+                $held->setValue($control, $context);
+                $undo[] = static fn () => $held->setValue($control, $wasHeld);
+            }
+        }
+        try {
+            return $call();
+        } finally {
+            foreach (array_reverse($undo) as $step) {
+                $step();
+            }
+        }
+    }
+
+    /**
+     * The proof customer of the default store view's website, with one address in the Netherlands.
+     *
+     * Made on the first run and kept, so the orders of every run stay under one customer.
+     *
+     * @return int
+     */
+    protected function customerId(): int
+    {
+        $view = self::$objectManager->get(StoreManagerInterface::class)->getDefaultStoreView();
+        $customers = self::$objectManager->get(CustomerRepositoryInterface::class);
+        try {
+            return (int) $customers->get(self::EMAIL, (int) $view->getWebsiteId())->getId();
+        } catch (NoSuchEntityException) {
+            // made below
+        }
+        $street = $this->address();
+        $address = self::$objectManager->create(CustomerAddressInterface::class);
+        $address->setFirstname($street['firstname'])->setLastname($street['lastname'])
+            ->setStreet([$street['street']])->setCity($street['city'])->setPostcode($street['postcode'])
+            ->setCountryId($street['country_id'])->setTelephone($street['telephone'])
+            ->setIsDefaultBilling(true)->setIsDefaultShipping(true);
+        $customer = self::$objectManager->create(CustomerInterface::class);
+        $customer->setEmail(self::EMAIL)->setFirstname($street['firstname'])->setLastname($street['lastname'])
+            ->setWebsiteId((int) $view->getWebsiteId())->setGroupId(1)->setStoreId((int) $view->getId())
+            ->setCreatedIn((string) $view->getName())->setAddresses([$address]);
+        return (int) $customers->save($customer)->getId();
+    }
+
+    // ---- the catalog's state: status and stock
+
+    /**
+     * Enables the products, also where Adobe Commerce's price permissions disabled them.
+     *
+     * Magento_PricePermissions disables a product saved without an admin user who may edit its status, and
+     * strips status from later attribute updates, until its shared flag says the status may be edited.
+     *
+     * @param int[] $productIds
+     * @return void
+     */
+    protected function enable(array $productIds): void
+    {
+        $observerData = 'Magento\PricePermissions\Observer\ObserverData';
+        if ($this->moduleEnabled('Magento_PricePermissions') && class_exists($observerData)) {
+            self::$objectManager->get($observerData)->setCanEditProductStatus(true);
+        }
+        self::$objectManager->get(ProductAction::class)->updateAttributes($productIds, ['status' => 1], 0);
+        self::$objectManager->get(ProductRepositoryInterface::class)->cleanCache();
+    }
+
+    /**
+     * Puts 100 of the product on the source the website's stock sells from first, and nowhere else.
+     *
+     * A product saved with stock data also gets a source item at the default source, which need not belong to
+     * the website's stock; and a bundle shipped together refuses parts that sit on more than one source.
+     * Without Magento Inventory, the stock item the product was saved with holds the 100.
+     *
+     * @param string $sku
+     * @return void
+     */
+    protected function stockAtTheSalesSource(string $sku): void
+    {
+        $sourceCode = $this->salesSource();
+        if ($sourceCode === null) {
+            return;
+        }
+        $item = self::$objectManager->create(SourceItemInterface::class);
+        $item->setSku($sku)->setSourceCode($sourceCode)->setQuantity(100.0)->setStatus(1);
+        self::$objectManager->get(SourceItemsSaveInterface::class)->execute([$item]);
+        $connection = $this->connection();
+        $others = $connection->fetchCol(
+            $connection->select()->from($this->table('inventory_source_item'), ['source_code'])
+                ->where('sku = ?', $sku)->where('source_code <> ?', $sourceCode),
+        );
+        $items = [];
+        foreach ($others as $other) {
+            $item = self::$objectManager->create(SourceItemInterface::class);
+            $item->setSku($sku)->setSourceCode((string) $other);
+            $items[] = $item;
+        }
+        if ($items !== []) {
+            self::$objectManager->get(SourceItemsDeleteInterface::class)->execute($items);
+        }
+    }
+
+    /**
+     * Brings the stock and price indexes up to date for the products, as the checkout reads them.
+     *
+     * @param int[] $productIds
+     * @param string[] $skus the skus that hold stock
+     * @param bool $composite whether a bundle or configurable is among the products; Magento Inventory then
+     *     rebuilds its whole stock index, as the store proofs do
+     * @return void
+     */
+    protected function reindex(array $productIds, array $skus, bool $composite): void
+    {
+        self::$objectManager->get(StockIndexProcessor::class)->reindexList($productIds, true);
+        self::$objectManager->get(PriceIndexProcessor::class)->reindexList($productIds, true);
+        if ($this->salesSource() === null) {
+            return;
+        }
+        $indexer = self::$objectManager->get(SourceItemIndexer::class);
+        if ($composite) {
+            $indexer->executeFull();
+            return;
+        }
+        $connection = $this->connection();
+        $sourceItemIds = $connection->fetchCol(
+            $connection->select()->from($this->table('inventory_source_item'), ['source_item_id'])
+                ->where('sku IN (?)', $skus),
+        );
+        if ($sourceItemIds !== []) {
+            $indexer->executeList(array_map('intval', $sourceItemIds));
+        }
+    }
+
+    /**
+     * The first source, by priority, of the stock the default website sells from; null without Magento Inventory.
+     *
+     * @return string|null
+     */
+    protected function salesSource(): ?string
+    {
+        if (!$this->moduleEnabled('Magento_InventoryApi')) {
+            return null;
+        }
+        $connection = $this->connection();
+        $websiteCode = (string) self::$objectManager->get(StoreManagerInterface::class)
+            ->getWebsite($this->websiteId())->getCode();
+        $stockId = (int) $connection->fetchOne(
+            $connection->select()->from($this->table('inventory_stock_sales_channel'), ['stock_id'])
+                ->where('type = ?', 'website')->where('code = ?', $websiteCode),
+        );
+        $sourceCode = (string) $connection->fetchOne(
+            $connection->select()->from($this->table('inventory_source_stock_link'), ['source_code'])
+                ->where('stock_id = ?', $stockId)->order('priority')->limit(1),
+        );
+        self::assertNotSame('', $sourceCode, 'the website\'s stock has a source');
+        return $sourceCode;
+    }
+
+    /**
+     * Removes what a deleted proof sku leaves in Magento Inventory's tables.
+     *
+     * @param string $sku
+     * @return void
+     */
+    private static function forgetInventoryRows(string $sku): void
+    {
+        $resource = self::$objectManager->get(ResourceConnection::class);
+        $connection = $resource->getConnection();
+        $tables = ['inventory_reservation', 'inventory_source_item', 'inventory_low_stock_notification_configuration'];
+        foreach ($tables as $table) {
+            if ($connection->isTableExists($resource->getTableName($table))) {
+                $connection->delete($resource->getTableName($table), ['sku = ?' => $sku]);
+            }
+        }
     }
 
     // ---- selling: the order API

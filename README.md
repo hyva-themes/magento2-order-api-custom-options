@@ -190,6 +190,7 @@ What they do:
 
 - They make products of their own with custom options, sell each once through Magento's checkout and once through the order API, and compare the two rows column by column and in their product options.
 - They post orders through Magento's own request handling and the order repository, read them back the way `GET /V1/orders/{id}` does, post them back, and invoice them.
+- They place the checkout orders as the customer `custom-options-proof@example.com`, made on the first run and kept. With Magento Inventory, each product gets its stock on the first source of the website's stock and nowhere else, and the stock index is rebuilt for it (in full after a bundle or configurable is made).
 - They switch on flat rate shipping and Check / Money order, and change the time format and a store view's locale for single cases. All of it is put back after each case.
 - They delete their products after the run. The orders stay in the store, under `custom-options-proof@example.com`.
 
