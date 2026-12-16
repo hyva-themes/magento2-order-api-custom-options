@@ -318,8 +318,9 @@ class CheckoutYardstickTest extends CustomOptionsStoreCase
             self::markTestSkipped('the store has no global select attribute with values in the default attribute set');
         }
         $o = $this->readOptions($configurable['sku']);
+        // The chosen value as a product page's form posts it, a string; core stores what the request holds.
         $checkoutId = $this->checkout([[$configurable['id'], ['qty' => 1,
-            'super_attribute' => [$configurable['attribute_id'] => $configurable['value_index']],
+            'super_attribute' => [(string) $configurable['attribute_id'] => (string) $configurable['value_index']],
             'options' => [
                 $o['Monogram']['id'] => 'CFG',
                 $o['Embossing']['id'] => (string) $o['Embossing']['values']['Gold foil'],
