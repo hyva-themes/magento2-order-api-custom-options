@@ -294,6 +294,66 @@ class CheckoutYardstickTest extends CustomOptionsStoreCase
     }
 
     /**
+     * A configurable with options posted as two rows equals the checkouts rows.
+     *
+     * Needs hyva-themes/magento2-order-api-configurables enabled, which links the child under the configurable row
+     * before this module completes the row. The options list sits on the configurable row, the child carries none,
+     * and the configurable row's sku is the child's with the options' parts.
+     */
+    public function testAConfigurableWithOptionsPostedAsTwoRowsEqualsTheCheckoutsRows(): void
+    {
+        if (!$this->moduleEnabled('Hyva_OrderApiConfigurables')) {
+            self::markTestSkipped('hyva-themes/magento2-order-api-configurables is not enabled');
+        }
+        $child = $this->simpleWithOptions('Formatter linked child', [], 'simple', 40.0);
+        $configurable = $this->configurableWithOptions('Formatter linked configurable', $child, [
+            ['title' => 'Monogram', 'type' => 'field', 'price' => 5.00, 'max' => 3, 'sku' => 'MONO'],
+            [
+                'title' => 'Embossing',
+                'type' => 'drop_down',
+                'values' => [['title' => 'Gold foil', 'price' => 8.00, 'sku' => 'GOLD']],
+            ],
+        ]);
+        if ($configurable === null) {
+            self::markTestSkipped('the store has no global select attribute with values in the default attribute set');
+        }
+        $o = $this->readOptions($configurable['sku']);
+        $checkoutId = $this->checkout([[$configurable['id'], ['qty' => 1,
+            'super_attribute' => [$configurable['attribute_id'] => $configurable['value_index']],
+            'options' => [
+                $o['Monogram']['id'] => 'CFG',
+                $o['Embossing']['id'] => (string) $o['Embossing']['values']['Gold foil'],
+            ],
+        ]]]);
+        [$parentRow, $childRow] = $this->allRows($checkoutId);
+        self::assertSame($child['sku'] . '-MONO-GOLD', (string) $parentRow['sku'], 'the checkout\'s base is the child');
+
+        $parentItem = $this->itemLike($parentRow, ['sku' => $child['sku']]);
+        $parentItem['product_option']['extension_attributes']['configurable_item_options'] = [[
+            'option_id' => (string) $configurable['attribute_id'],
+            'option_value' => $configurable['value_index'],
+        ]];
+        $childItem = $this->itemLike($childRow, [
+            'parent_item' => [
+                'sku' => $child['sku'],
+                'product_id' => $configurable['id'],
+                'product_type' => 'configurable',
+            ],
+            'extension_attributes' => ['configurable_link' => true],
+        ]);
+        $postedRows = $this->allRows($this->post([$parentItem, $childItem]));
+
+        self::assertCount(2, $postedRows);
+        $this->expect('the sku', (string) $parentRow['sku'], (string) $postedRows[0]['sku']);
+        $this->expectSameRow('a configurable posted as two rows', $parentRow, $postedRows[0], [
+            'parent_item_id' => 'another row',
+        ]);
+        $this->expectSameRow('its child', $childRow, $postedRows[1], ['parent_item_id' => 'another row']);
+        $this->expect('the child is linked', (int) $postedRows[0]['item_id'], (int) $postedRows[1]['parent_item_id']);
+        self::assertSame([], $this->differences, implode("\n", $this->differences));
+    }
+
+    /**
      * A fixed sku bundle row equals the checkouts in options and sku.
      */
     public function testAFixedSkuBundleRowEqualsTheCheckoutsInOptionsAndSku(): void

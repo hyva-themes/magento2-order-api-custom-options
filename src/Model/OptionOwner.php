@@ -20,7 +20,7 @@ class OptionOwner
      * Holds the owner and the base sku.
      *
      * @param Product $product a fresh instance of the row's product, or of its configurable parent
-     * @param string $baseSku the catalog sku of the row's own product
+     * @param string $baseSku the catalog sku of the row's own product, or of the child linked under the row
      */
     public function __construct(
         public readonly Product $product,

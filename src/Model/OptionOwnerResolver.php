@@ -21,6 +21,9 @@ use Magento\ConfigurableProduct\Model\ResourceModel\Product\Type\Configurable as
  * parent's row. Such a row is formatted through the parent when the child has exactly one configurable parent
  * and that parent holds every option the row names. The sku is the child's with the options' parts, as the
  * checkout writes it on the parent's row.
+ *
+ * A configurable row with its child linked under it owns its options too, and the base of its sku is the linked
+ * child's, as core's configurable type passes the chosen child's sku to getOptionSku.
  */
 class OptionOwnerResolver
 {
@@ -44,17 +47,23 @@ class OptionOwnerResolver
      * @param int $productId the row's product
      * @param int $storeId the store view of the order
      * @param int[] $optionIds the option ids the row names
+     * @param string|null $linkedChildSku the sku of the child linked under the row (LinkedConfigurableChild);
+     *     the base of the sku where the row's own product holds the options
      * @return OptionOwner|null null: the product is not in the catalog, or nothing holds the options
      */
-    public function resolve(int $productId, int $storeId, array $optionIds): ?OptionOwner
-    {
+    public function resolve(
+        int $productId,
+        int $storeId,
+        array $optionIds,
+        ?string $linkedChildSku = null,
+    ): ?OptionOwner {
         $product = $this->catalogProduct->load($productId, $storeId);
         if ($product === null) {
             return null;
         }
         $baseSku = (string) $product->getData('sku');
         if (array_intersect(array_keys($this->catalogOptions->byId($product)), $optionIds) !== []) {
-            return new OptionOwner($product, $baseSku);
+            return new OptionOwner($product, $linkedChildSku ?? $baseSku);
         }
         $parent = $this->onlyConfigurableParentHolding($productId, $storeId, $optionIds);
         return $parent === null ? null : new OptionOwner($parent, $baseSku);

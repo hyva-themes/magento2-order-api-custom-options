@@ -80,6 +80,33 @@ class OptionOwnerResolverTest extends TestCase
     }
 
     /**
+     * A configurable row linked to its child owns its options with the childs sku as the base.
+     */
+    #[Test]
+    public function aConfigurableRowLinkedToItsChildOwnsItsOptionsWithTheChildsSkuAsTheBase(): void
+    {
+        $this->catalog[51] = $this->product(51, 'shirt', 'configurable', [$this->option(7, 'text')]);
+
+        $owner = $this->resolver()->resolve(51, 1, [7], 'shirt-blue');
+
+        self::assertSame($this->catalog[51], $owner->product);
+        self::assertSame('shirt-blue', $owner->baseSku);
+        self::assertSame([[51, 1]], $this->loads);
+    }
+
+    /**
+     * A configurable row without a linked child keeps its own catalog sku as the base.
+     */
+    #[Test]
+    public function aConfigurableRowWithoutALinkedChildKeepsItsOwnCatalogSkuAsTheBase(): void
+    {
+        $this->catalog[51] = $this->product(51, 'shirt', 'configurable', [$this->option(7, 'text')]);
+
+        self::assertSame('shirt', $this->resolver()->resolve(51, 1, [7])->baseSku);
+        self::assertSame('shirt', $this->resolver()->resolve(51, 1, [7], null)->baseSku);
+    }
+
+    /**
      * One parent listed once per stored version counts once.
      */
     #[Test]

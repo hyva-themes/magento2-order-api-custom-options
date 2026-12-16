@@ -12,6 +12,7 @@ namespace Hyva\OrderApiCustomOptions\Test\Unit\Model;
 use Hyva\OrderApiCustomOptions\Model\CatalogCustomOptions;
 use Hyva\OrderApiCustomOptions\Model\CoreOptionFormatter;
 use Hyva\OrderApiCustomOptions\Model\CustomOptionRows;
+use Hyva\OrderApiCustomOptions\Model\LinkedConfigurableChild;
 use Hyva\OrderApiCustomOptions\Model\OptionOwner;
 use Hyva\OrderApiCustomOptions\Model\OptionOwnerResolver;
 use Hyva\OrderApiCustomOptions\Model\PostedCustomOptions;
@@ -48,6 +49,9 @@ class CustomOptionRowsTest extends TestCase
     /** @var array<int, array{0: int, 1: int, 2: int[]}> every owner asked: product id, store id, option ids */
     private array $resolved = [];
 
+    /** @var array<int, string|null> the linked child's sku every owner was asked with */
+    private array $childSkus = [];
+
     /** @var int[] the store views the formatting ran in */
     private array $storefronts = [];
 
@@ -73,7 +77,7 @@ class CustomOptionRowsTest extends TestCase
      */
     private array $shaped = [];
 
-    /** @var callable(int, int): ?OptionOwner */
+    /** @var callable(int, int, ?string): ?OptionOwner */
     private $owner;
 
     /**
@@ -81,7 +85,8 @@ class CustomOptionRowsTest extends TestCase
      */
     protected function setUp(): void
     {
-        $this->owner = fn (int $productId): ?OptionOwner => new OptionOwner($this->cushion(), 'cushion');
+        $this->owner = fn (int $productId, int $storeId, ?string $childSku): ?OptionOwner
+            => new OptionOwner($this->cushion(), $childSku ?? 'cushion');
     }
 
     /**
@@ -174,6 +179,48 @@ class CustomOptionRowsTest extends TestCase
         self::assertNull($underParent->getProductOptions());
         self::assertNull($withParentId->getProductOptions());
         self::assertSame([], $this->resolved);
+    }
+
+    /**
+     * A configurable row linked to its child gets the childs sku with the options parts and the child is left alone.
+     */
+    #[Test]
+    public function aConfigurableRowLinkedToItsChildGetsTheChildsSkuWithTheOptionsPartsAndTheChildIsLeftAlone(): void
+    {
+        $linked = [
+            'attributes_info' => [['label' => 'Colour', 'value' => 'Blue']],
+            'simple_name' => 'Shirt blue',
+            'simple_sku' => 'shirt-blue',
+            'product_calculations' => 1,
+            'shipment_type' => 0,
+        ];
+        $row = $this->posted(51, 'shirt-blue', ['5' => 'LBH', '6' => '12'], ['product_type' => 'configurable']);
+        $row->setProductOptions($linked);
+        $child = $this->posted(50, 'shirt-blue', []);
+        $child->setParentItem($row);
+
+        $this->rows()->complete($this->order([$row, $child]));
+
+        self::assertSame('shirt-blue-GOLD', $row->getSku());
+        self::assertSame($linked + ['options' => self::LIST], $row->getProductOptions());
+        self::assertSame([[51, 1, [5, 6]]], $this->resolved);
+        self::assertSame(['shirt-blue'], $this->childSkus);
+        self::assertSame('shirt-blue', $child->getSku());
+        self::assertNull($child->getProductOptions());
+    }
+
+    /**
+     * A row with no child linked to it is asked for with no child sku.
+     */
+    #[Test]
+    public function aRowWithNoChildLinkedToItIsAskedForWithNoChildSku(): void
+    {
+        $alone = $this->posted(51, 'shirt', ['5' => 'LBH'], ['product_type' => 'configurable']);
+        $childAlone = $this->posted(50, 'shirt-blue', ['5' => 'LBH']);
+
+        $this->rows()->complete($this->order([$alone, $childAlone]));
+
+        self::assertSame([null, null], $this->childSkus);
     }
 
     /**
@@ -546,9 +593,11 @@ class CustomOptionRowsTest extends TestCase
             int $productId,
             int $storeId,
             array $optionIds,
+            ?string $childSku = null,
         ): ?OptionOwner {
             $this->resolved[] = [$productId, $storeId, $optionIds];
-            return ($this->owner)($productId, $storeId);
+            $this->childSkus[] = $childSku;
+            return ($this->owner)($productId, $storeId, $childSku);
         });
         $storefront = $this->createMock(StorefrontEnvironment::class);
         $storefront->method('run')->willReturnCallback(function (int $storeId, callable $work): mixed {
@@ -571,6 +620,7 @@ class CustomOptionRowsTest extends TestCase
             $storefront,
             $logger,
             new CatalogCustomOptions(),
+            new LinkedConfigurableChild(),
             $this->postedPhoto(),
             $this->photoCopy(),
             $this->orderResource(),

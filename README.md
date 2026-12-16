@@ -120,9 +120,15 @@ On Magento 2.4.8, Magento's file processor gives a photo the quote folder as its
 
 ### Configurable products
 
-On a checkout order, a configurable product is two rows: the configurable with the custom options, and the chosen child under it. A client that posts the child alone, as one simple row with the child's id and sku, can send the configurable's custom options on it. The module then formats them through the configurable: the row gets the options list of the configurable's checkout row, and the child's sku with the options' parts.
+On a checkout order, a configurable product is two rows: the configurable row with the custom options, and the chosen child under it. The configurable row's sku is the child's sku with the options' parts: Magento's configurable type hands the chosen child's sku to the same custom option code as the base. A shirt `shirt` with the child `shirt-blue` and gold foil embossing (`GOLD`) is stored as `shirt-blue-GOLD`.
 
-This works when the child belongs to exactly one configurable, and that configurable holds every option the row names. Otherwise the row is left as posted.
+There are two ways to post it.
+
+**As two rows**, with [`hyva-themes/magento2-order-api-configurables`](https://github.com/hyva-themes/magento2-order-api-configurables) installed. Send the custom options on the configurable row, next to its `configurable_item_options`; the child carries none. That module links the child under the configurable row and writes the child's sku on it as `simple_sku`. This module then completes the configurable row as the checkout does: the configurable's options list, and the child's sku (`simple_sku`) with the options' parts. The child row is left alone.
+
+Without that module, Magento doesn't link the two rows, and the configurable row has no `simple_sku`. A configurable row with `custom_options` then gets the options list with the configurable's own sku as the base, as any other row.
+
+**As the child alone**, one simple row with the child's id and sku, with the configurable's custom options on it. The module then formats them through the configurable: the row gets the options list of the configurable's checkout row, and the child's sku with the options' parts. This works when the child belongs to exactly one configurable, and that configurable holds every option the row names. Otherwise the row is left as posted.
 
 ### Bundles
 
@@ -206,6 +212,7 @@ Two columns depend on what the client posts. The checkout stores the product's c
 The completion is a `beforeSave` plugin on `Magento\Sales\Api\OrderRepositoryInterface`, at sortOrder 14. That position is chosen so it runs:
 
 - after a module that answers a repeated request with the order it already placed, using an around plugin at 10 or lower;
+- after `hyva-themes/magento2-order-api-configurables` links a configurable's child at 11 and writes `simple_sku` on the configurable row, the base of that row's sku;
 - after `hyva-themes/magento2-order-api-bundles` links a bundle's rows at 12. That module finds a bundle row by its sku, so the sku is changed after it;
 - after sortOrder 13, which another module of ours uses.
 
@@ -246,7 +253,7 @@ What they do:
 - They switch on flat rate shipping and Check / Money order, and change the time format and a store view's locale for single cases. All of it is put back after each case.
 - They delete their products after the run. The orders stay in the store, under `custom-options-proof@example.com`.
 
-Run them on Magento 2.4.8 and 2.4.9, with `Hyva_OrderApiBundles` enabled and disabled. The bundle cases post a linked bundle where it is enabled, and the bundle row alone where it isn't.
+Run them on Magento 2.4.8 and 2.4.9, with `Hyva_OrderApiBundles` and `Hyva_OrderApiConfigurables` enabled and disabled. The bundle cases post a linked bundle where it is enabled, and the bundle row alone where it isn't. The case of a configurable posted as two rows runs where `Hyva_OrderApiConfigurables` is enabled, and is skipped where it isn't.
 
 ## License
 

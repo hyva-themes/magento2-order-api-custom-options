@@ -39,6 +39,7 @@ class CustomOptionRows
      * @param StorefrontEnvironment $storefront
      * @param LoggerInterface $logger
      * @param CatalogCustomOptions $catalogOptions
+     * @param LinkedConfigurableChild $linkedChild
      * @param PostedPhoto $postedPhoto
      * @param PhotoCopy $photoCopy
      * @param OrderResource $orderResource the order's table, whose save commits the row
@@ -50,6 +51,7 @@ class CustomOptionRows
         private readonly StorefrontEnvironment $storefront,
         private readonly LoggerInterface $logger,
         private readonly CatalogCustomOptions $catalogOptions,
+        private readonly LinkedConfigurableChild $linkedChild,
         private readonly PostedPhoto $postedPhoto,
         private readonly PhotoCopy $photoCopy,
         private readonly OrderResource $orderResource,
@@ -130,6 +132,7 @@ class CustomOptionRows
                         (int) $item->getProductId(),
                         $storeId,
                         array_map('intval', array_keys($requested)),
+                        $this->linkedChild->sku($item),
                     );
                     if ($owner === null) {
                         return null;
