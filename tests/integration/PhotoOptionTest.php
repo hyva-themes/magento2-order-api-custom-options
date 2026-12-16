@@ -20,7 +20,10 @@ use Magento\Framework\Controller\Result\Forward;
 use Magento\Framework\Controller\Result\ForwardFactory;
 use Magento\Framework\Filesystem;
 use Magento\Framework\Filesystem\Directory\WriteInterface;
+use Magento\Sales\Api\InvoiceOrderInterface;
+use Magento\Sales\Api\ShipOrderInterface;
 use Magento\Sales\Controller\Download\DownloadCustomOption;
+use PHPUnit\Framework\Attributes\Depends;
 
 /**
  * A photo for a file option, posted in core's own field: the row equals the row of Magento's checkout with the
@@ -30,6 +33,10 @@ use Magento\Sales\Controller\Download\DownloadCustomOption;
  * The checkout order adds the photo through Magento's Web API cart (POST /V1/carts/mine/items with file_info),
  * the way a headless storefront uploads a file, then places the order through checkout's own calls. The
  * storefront's own upload is a multipart form post, which a process of the command line cannot make.
+ *
+ * An invoice and a shipment through core's service contracts (POST /V1/order/{id}/invoice and /ship) load the
+ * order and save its rows again. What they leave of the photo in the row's buy request is recorded for the
+ * checkout's row first, and the posted row is held to that record.
  */
 class PhotoOptionTest extends CustomOptionsStoreCase
 {
@@ -167,6 +174,196 @@ class PhotoOptionTest extends CustomOptionsStoreCase
         );
         $this->expect('posted back: no photo stored again', $photos, $this->storedPhotos());
         self::assertSame([], $this->differences, implode("\n", $this->differences));
+    }
+
+    /**
+     * Records what an invoice and a shipment leave of the photo in a checkout row's buy request.
+     *
+     * Nothing is expected of the record but its start: the checkout places the photo's facts as an array. Each
+     * stage is printed, and handed to the posted row's case as the yardstick.
+     *
+     * @return array the record by stage, the checkout's row as placed, and the option ids
+     */
+    public function testTheCheckoutsPhotoThroughInvoiceAndShipment(): array
+    {
+        ['product' => $product, 'options' => $o] = $this->photoPrint('Photo shipped', 'png, jpg, jpeg', 2000);
+        $titleId = (int) $o['Title']['id'];
+        $photoId = (int) $o['Artwork']['id'];
+        $checkoutId = (new StorefrontCheckout(self::$objectManager))->placeThroughCartApi(
+            $this->storeId(),
+            $this->customerId(),
+            [['sku' => $product['sku'], 'qty' => 1, 'product_option' => ['extension_attributes' => [
+                'custom_options' => $this->titleAndPhoto($titleId, $photoId, 'checkout-shipped'),
+            ]]]],
+        );
+        $this->forgetLoadedOrders();
+        $checkoutRow = $this->topRows($checkoutId)[0];
+
+        $stages = $this->throughInvoiceAndShipment($checkoutId, $photoId);
+
+        $record = $this->described($stages['values']);
+        $this->print('checkout row', $record, $stages['values']);
+        $this->expect('the checkout placed the photo\'s facts as an array', 'the facts as placed', $record['placed']);
+        $this->expectListKept($stages['lists']);
+        self::assertSame([], $this->differences, implode("\n", $this->differences));
+        return ['record' => $record, 'checkoutRow' => $checkoutRow, 'titleId' => $titleId, 'photoId' => $photoId];
+    }
+
+    /**
+     * A posted row's photo, through the same invoice and shipment, is left as the checkout's row's is.
+     *
+     * @param array $checkout what the checkout's case recorded
+     */
+    #[Depends('testTheCheckoutsPhotoThroughInvoiceAndShipment')]
+    public function testAPostedPhotoThroughInvoiceAndShipmentEqualsTheCheckouts(array $checkout): void
+    {
+        $item = $this->itemLike($checkout['checkoutRow']);
+        $item['product_option'] = ['extension_attributes' => ['custom_options' => $this->titleAndPhoto(
+            $checkout['titleId'],
+            $checkout['photoId'],
+            'posted-shipped',
+        )]];
+        $orderId = $this->post([$item]);
+
+        $stages = $this->throughInvoiceAndShipment($orderId, $checkout['photoId']);
+
+        $record = $this->described($stages['values']);
+        $this->print('posted row', $record, $stages['values']);
+        $labels = ['placed' => 'as placed', 'invoiced' => 'after the invoice', 'shipped' => 'after the shipment'];
+        foreach ($labels as $stage => $label) {
+            $this->expect(
+                'the photo in the buy request ' . $label . ', as on the checkout\'s row',
+                $checkout['record'][$stage],
+                $record[$stage],
+            );
+        }
+        $this->expectListKept($stages['lists']);
+        self::assertSame([], $this->differences, implode("\n", $this->differences));
+    }
+
+    /**
+     * Invoices the order and then ships it, through core's service contracts as the REST routes call them.
+     *
+     * Before each call the loaded orders are forgotten, as each call is a request of its own.
+     *
+     * @param int $orderId
+     * @param int $photoId
+     * @return array values: the photo's buy request value by stage; lists: the photo's options list entry by stage
+     */
+    private function throughInvoiceAndShipment(int $orderId, int $photoId): array
+    {
+        $stages = ['placed' => $this->photoNow($orderId, $photoId)];
+        $this->forgetLoadedOrders();
+        self::$objectManager->get(InvoiceOrderInterface::class)->execute($orderId, true);
+        $stages['invoiced'] = $this->photoNow($orderId, $photoId);
+        $this->forgetLoadedOrders();
+        self::$objectManager->get(ShipOrderInterface::class)->execute($orderId);
+        $stages['shipped'] = $this->photoNow($orderId, $photoId);
+        return [
+            'values' => array_map(static fn (array $stage): mixed => $stage['value'], $stages),
+            'lists' => array_map(static fn (array $stage): mixed => $stage['entry'], $stages),
+        ];
+    }
+
+    /**
+     * The photo as the row stores it now: its value in the buy request and its entry in the options list.
+     *
+     * @param int $orderId
+     * @param int $photoId
+     * @return array value, entry
+     */
+    private function photoNow(int $orderId, int $photoId): array
+    {
+        $this->forgetLoadedOrders();
+        $row = $this->topRows($orderId)[0];
+        return [
+            'value' => $this->options($row)['info_buyRequest']['options'][$photoId] ?? null,
+            'entry' => $this->photoEntry($row)['option_value'] ?? null,
+        ];
+    }
+
+    /**
+     * Each stage's value said against the value placed, so two rows with copies of their own compare.
+     *
+     * @param array $values by stage, the first the value placed
+     * @return array<string, string> by stage
+     */
+    private function described(array $values): array
+    {
+        $placed = $values['placed'];
+        $said = [];
+        foreach ($values as $stage => $value) {
+            if (is_array($value) && isset($value['secret_key'])) {
+                $said[$stage] = $value == $placed ? 'the facts as placed' : 'facts other than placed';
+            } elseif (is_string($value) && is_array($placed) && $value === $this->joined($placed)) {
+                $said[$stage] = 'the facts as placed, joined with commas';
+            } else {
+                $said[$stage] = 'something else: ' . get_debug_type($value);
+            }
+        }
+        return $said;
+    }
+
+    /**
+     * The facts joined with commas, as core's ProductOptionProcessor joins an array value it reads.
+     *
+     * @param array $facts
+     * @return string
+     */
+    private function joined(array $facts): string
+    {
+        return implode(',', array_map(
+            static fn (mixed $fact): string => is_scalar($fact) || $fact === null ? (string) $fact : '(array)',
+            $facts,
+        ));
+    }
+
+    /**
+     * Expects the photo's entry in the options list to stay as placed.
+     *
+     * @param array $entries by stage
+     */
+    private function expectListKept(array $entries): void
+    {
+        $this->expect('the options list holds the photo', true, is_string($entries['placed']));
+        $this->expect('the options list\'s photo after the invoice', $entries['placed'], $entries['invoiced']);
+        $this->expect('the options list\'s photo after the shipment', $entries['placed'], $entries['shipped']);
+    }
+
+    /**
+     * Prints the record of a row, always: it is what the run found, not what a case expects.
+     *
+     * @param string $row
+     * @param array $record by stage
+     * @param array $values by stage
+     */
+    private function print(string $row, array $record, array $values): void
+    {
+        foreach ($record as $stage => $said) {
+            fwrite(STDERR, sprintf(
+                "\n  [%s] %s: %s %s",
+                $row,
+                $stage,
+                $said,
+                json_encode($values[$stage], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+            ));
+        }
+    }
+
+    /**
+     * A title and a photo, as a client posts them.
+     *
+     * @param int $titleId
+     * @param int $photoId
+     * @param string $name part of the photo's file name
+     * @return array
+     */
+    private function titleAndPhoto(int $titleId, int $photoId, string $name): array
+    {
+        return [
+            ['option_id' => (string) $titleId, 'option_value' => 'Dawn'],
+            $this->photoOption($photoId, $name),
+        ];
     }
 
     /**
