@@ -50,6 +50,12 @@ class RestoreStoredItemOptionsPluginTest extends CustomOptionsTestCase
     /** @var string[][] */
     private array $queriedFor = [];
 
+    /** @var array<int, array<string, mixed>> the conditions of each query, by the query's object id */
+    private array $conditions = [];
+
+    /** @var array<int, array{0: int, 1: array}> item id => its order id and its stored options */
+    private array $rows = [];
+
     /**
      * A stored row gets its options list back.
      */
@@ -62,6 +68,37 @@ class RestoreStoredItemOptionsPluginTest extends CustomOptionsTestCase
         $this->restore($this->storedOrder([$row]));
 
         self::assertSame(self::STORED, $row->getProductOptions());
+    }
+
+    /**
+     * A row posted with the item id of another order's row gets nothing of that row.
+     */
+    #[Test]
+    public function aRowPostedWithAnotherOrdersItemIdGetsNothingOfThatRow(): void
+    {
+        $own = $this->postedBack(301);
+        $foreign = $this->postedBack(901);
+        $this->stored([301 => self::STORED]);
+        $this->stored([901 => ['info_buyRequest' => ['options' => ['5' => 'SECRET']]]], 8);
+
+        $this->restore($this->storedOrder([$own, $foreign]));
+
+        self::assertSame(self::STORED, $own->getProductOptions());
+        self::assertNull($foreign->getProductOptions());
+    }
+
+    /**
+     * An order not stored yet reads no stored row, whatever item ids it names.
+     */
+    #[Test]
+    public function anOrderNotStoredYetReadsNoStoredRow(): void
+    {
+        $this->stored([301 => self::STORED]);
+        $resource = $this->createMock(OrderItemResource::class);
+        $resource->method('getConnection')->willReturn($this->connection);
+
+        self::assertSame([], (new StoredItemOptions($resource, new Json()))->read(0, [301]));
+        self::assertSame([], $this->queriedFor);
     }
 
     /**
@@ -202,25 +239,40 @@ class RestoreStoredItemOptionsPluginTest extends CustomOptionsTestCase
         $this->connection->method('select')->willReturnCallback(function (): Select {
             $select = $this->createMock(Select::class);
             $select->method('from')->willReturnSelf();
-            $select->method('where')->willReturnCallback(function (
-                string $condition,
-                array $ids,
-            ) use ($select): Select {
-                $this->queriedFor[] = array_map('strval', $ids);
+            $select->method('where')->willReturnCallback(function (string $condition, $value) use ($select): Select {
+                if (str_starts_with($condition, 'item_id')) {
+                    $this->queriedFor[] = array_map('strval', (array) $value);
+                }
+                $this->conditions[spl_object_id($select)][$condition] = $value;
                 return $select;
             });
             return $select;
         });
+        $this->connection->method('fetchPairs')->willReturnCallback(function (Select $select): array {
+            $conditions = $this->conditions[spl_object_id($select)] ?? [];
+            $pairs = [];
+            foreach ($this->rows as $itemId => [$orderId, $options]) {
+                if (in_array($itemId, array_map('intval', (array) ($conditions['item_id IN (?)'] ?? [])), true)
+                    && (!array_key_exists('order_id = ?', $conditions) || (int) $conditions['order_id = ?'] === $orderId)
+                ) {
+                    $pairs[$itemId] = json_encode($options);
+                }
+            }
+            return $pairs;
+        });
     }
 
     /**
-     * What the database holds per item id.
+     * What the database holds per item id, each row of order 7 unless the order is given.
      *
-     * @param array $rows
+     * @param array $rows item id => options
+     * @param int $orderId
      */
-    private function stored(array $rows): void
+    private function stored(array $rows, int $orderId = 7): void
     {
-        $this->connection->method('fetchPairs')->willReturn(array_map('json_encode', $rows));
+        foreach ($rows as $itemId => $options) {
+            $this->rows[$itemId] = [$orderId, $options];
+        }
     }
 
     /**

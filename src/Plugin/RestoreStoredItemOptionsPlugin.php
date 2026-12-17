@@ -81,6 +81,7 @@ class RestoreStoredItemOptionsPlugin
             return;
         }
         $stored = $this->storedItemOptions->read(
+            (int) $object->getId(),
             array_map(static fn (Item $item): int => (int) $item->getItemId(), $storedItems),
         );
         foreach ($storedItems as $item) {

@@ -29,4 +29,5 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 * On Magento 2.4.7 and 2.4.8, an order read with `GET /V1/orders/{id}` and posted back with its item ids lost its items' product options, the options list included ([magento/magento2#38251](https://github.com/magento/magento2/issues/38251)). Every item with an item id now keeps the options it was stored with, as Magento 2.4.9 does in core. Where `hyva-themes/magento2-order-api-bundles` is enabled, that module does this already and this one leaves it.
+* An order posted back reads the stored options only of its own rows. An item id of another order's row, posted on an order, gets nothing of that row, so the save's answer never shows another order's options.
 * An order read through the Web API gave a Date, Date & Time or Time option whose buy request keeps the storefront's fields as a list in `option_value`, where the contract declares a string, and the order API refused that order when it was posted back. Such an option is now read as its stored value (`date_internal`), on a checkout order and on a posted one. The buy request keeps its fields.

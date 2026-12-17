@@ -31,22 +31,26 @@ class StoredItemOptions
     }
 
     /**
-     * Gives the stored product options of the rows.
+     * Gives the stored product options of the order's rows.
      *
+     * Only rows of the given order are read: an item id posted on an order is no proof that its row belongs to it.
+     *
+     * @param int $orderId the order being saved; 0, an order not stored yet, reads nothing
      * @param int[] $itemIds
-     * @return array by item id; a row that is not stored, stores no options, or stores options that do not
-     *     decode to a non-empty array is left out
+     * @return array by item id; a row that is not stored, belongs to another order, stores no options, or stores
+     *     options that do not decode to a non-empty array is left out
      */
-    public function read(array $itemIds): array
+    public function read(int $orderId, array $itemIds): array
     {
         $itemIds = array_values(array_unique(array_filter($itemIds, static fn (int $id): bool => $id > 0)));
-        if ($itemIds === []) {
+        if ($orderId <= 0 || $itemIds === []) {
             return [];
         }
         $connection = $this->itemResource->getConnection();
         $select = $connection->select()
             ->from($this->itemResource->getMainTable(), ['item_id', 'product_options'])
-            ->where('item_id IN (?)', $itemIds);
+            ->where('item_id IN (?)', $itemIds)
+            ->where('order_id = ?', $orderId);
         $options = [];
         foreach ($connection->fetchPairs($select) as $itemId => $stored) {
             $decoded = $this->decode($stored);
