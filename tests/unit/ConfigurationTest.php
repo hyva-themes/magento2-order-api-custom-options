@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace Hyva\OrderApiCustomOptions\Test\Unit;
 
 use Hyva\OrderApiCustomOptions\Plugin\CompleteCustomOptionRowsPlugin;
+use Hyva\OrderApiCustomOptions\Plugin\DateOptionValueOutputPlugin;
 use Hyva\OrderApiCustomOptions\Plugin\DownloadPhotoOfOrderPlugin;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -52,6 +53,23 @@ class ConfigurationTest extends TestCase
 
         self::assertCount(1, $plugins);
         self::assertSame(DownloadPhotoOfOrderPlugin::class, (string) $plugins[0]['type']);
+    }
+
+    /**
+     * A date option of a read order is given as a string in the Web API areas only.
+     */
+    #[Test]
+    public function aDateOptionOfAReadOrderIsGivenAsAStringInTheWebApiAreasOnly(): void
+    {
+        $type = '//type[@name="Magento\Framework\Reflection\DataObjectProcessor"]/plugin';
+        foreach (['webapi_rest', 'webapi_soap'] as $area) {
+            $plugins = simplexml_load_file(self::ROOT . '/src/etc/' . $area . '/di.xml')->xpath($type);
+            self::assertCount(1, $plugins, $area);
+            self::assertSame(DateOptionValueOutputPlugin::class, (string) $plugins[0]['type'], $area);
+        }
+        foreach (['', '/frontend'] as $area) {
+            self::assertSame([], simplexml_load_file(self::ROOT . '/src/etc' . $area . '/di.xml')->xpath($type));
+        }
     }
 
     /**

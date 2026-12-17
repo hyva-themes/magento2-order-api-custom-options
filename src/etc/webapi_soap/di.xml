@@ -15,4 +15,10 @@
         <plugin name="hyva_order_api_custom_options_restore_stored_item_options"
                 type="Hyva\OrderApiCustomOptions\Plugin\RestoreStoredItemOptionsPlugin"/>
     </type>
+    <!-- A date or time custom option of a read order is written as its stored value, the string the
+         contract declares, so the order can be posted back. Only the response changes. -->
+    <type name="Magento\Framework\Reflection\DataObjectProcessor">
+        <plugin name="hyva_order_api_custom_options_date_option_value_output"
+                type="Hyva\OrderApiCustomOptions\Plugin\DateOptionValueOutputPlugin"/>
+    </type>
 </config>
