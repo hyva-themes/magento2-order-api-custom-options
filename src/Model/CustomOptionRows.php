@@ -137,6 +137,7 @@ class CustomOptionRows
                     if ($owner === null) {
                         return null;
                     }
+                    $this->dropFileInfoOfOtherOptions($item, $owner);
                     $fileOptionIds = $this->fileOptionIds($owner, $requested);
                     if (count($fileOptionIds) > 1) {
                         return null;
@@ -158,6 +159,30 @@ class CustomOptionRows
                 ['sku' => $item->getSku(), 'product_id' => $item->getProductId(), 'exception' => $e],
             );
             return null;
+        }
+    }
+
+    /**
+     * Takes a posted image off every option that is no File option of the owner, so the save never stores it.
+     *
+     * @param Item $item
+     * @param OptionOwner $owner
+     * @return void
+     */
+    private function dropFileInfoOfOtherOptions(Item $item, OptionOwner $owner): void
+    {
+        $fileOptionIds = [];
+        foreach ($this->catalogOptions->byId($owner->product) as $optionId => $option) {
+            if ($option->getGroupByType() === ProductCustomOptionInterface::OPTION_GROUP_FILE) {
+                $fileOptionIds[] = (int) $optionId;
+            }
+        }
+        $dropped = $this->postedOptions->dropFileInfoOfOtherOptions($item, $fileOptionIds);
+        if ($dropped !== []) {
+            $this->logger->warning(
+                'An image posted in file_info for an option that is no File option of the product was not stored.',
+                ['sku' => $item->getSku(), 'product_id' => $item->getProductId(), 'option_ids' => $dropped],
+            );
         }
     }
 

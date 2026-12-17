@@ -526,6 +526,71 @@ class CustomOptionRowsTest extends TestCase
     }
 
     /**
+     * A file_info posted on an option that is no File option, or on an option the product does not hold, is
+     * dropped before Magento's save could store the image; the posted value stays.
+     */
+    #[Test]
+    public function aFileInfoOnAnOptionThatIsNoFileOptionIsDroppedAndItsValueKept(): void
+    {
+        $this->owner = fn (): OptionOwner => new OptionOwner($this->print(['options' => [
+            self::entryOf(5, 'Title', 'file'),
+            self::entryOf(9, 'Artwork', 'art.png', 'file'),
+        ]]), 'print');
+        $this->images[9] = $this->image('art.png');
+        $row = $this->posted(
+            43,
+            'print',
+            ['5' => 'file', '77' => 'file', '9' => 'file'],
+            [],
+            ['5' => $this->image('text.png'), '77' => $this->image('unknown.png'), '9' => $this->images[9]],
+        );
+
+        $this->rows()->complete($this->order([$row]));
+
+        self::assertNull($this->fileInfoOf($row, 5));
+        self::assertNull($this->fileInfoOf($row, 77));
+        self::assertSame(['5' => 'file', '77' => 'file', '9' => self::photoFacts('art.png')], (new PostedCustomOptions())->read($row));
+        self::assertCount(1, $this->stored);
+        self::assertSame(
+            'An image posted in file_info for an option that is no File option of the product was not stored.',
+            $this->logged[0][0],
+        );
+        self::assertSame([5, 77], $this->logged[0][1]['option_ids']);
+    }
+
+    /**
+     * A file_info on a row whose product is not found is left to core.
+     */
+    #[Test]
+    public function aFileInfoOnARowWithoutAnOwnerIsLeftToCore(): void
+    {
+        $this->owner = static fn (): ?OptionOwner => null;
+        $image = $this->image('art.png');
+        $row = $this->posted(43, 'print', ['9' => 'file'], [], ['9' => $image]);
+
+        $this->rows()->complete($this->order([$row]));
+
+        self::assertSame($image, $this->fileInfoOf($row, 9));
+    }
+
+    /**
+     * The image a posted option carries in its file_info.
+     *
+     * @param Item $row
+     * @param int $optionId
+     * @return ImageContentInterface|null
+     */
+    private function fileInfoOf(Item $row, int $optionId): ?ImageContentInterface
+    {
+        foreach ($row->getProductOption()->getExtensionAttributes()->getCustomOptions() as $option) {
+            if ((int) $option->getOptionId() === $optionId) {
+                return $option->getExtensionAttributes()->getFileInfo();
+            }
+        }
+        return null;
+    }
+
+    /**
      * A cushion whose type makes the list above and appends -GOLD.
      */
     private function cushion(): \Magento\Catalog\Model\Product

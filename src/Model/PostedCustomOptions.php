@@ -9,7 +9,9 @@ declare(strict_types=1);
 
 namespace Hyva\OrderApiCustomOptions\Model;
 
+use Magento\Catalog\Api\Data\CustomOptionExtensionInterface;
 use Magento\Catalog\Api\Data\CustomOptionInterface;
+use Magento\Framework\Api\AbstractSimpleObject;
 use Magento\Framework\Api\Data\ImageContentInterface;
 use Magento\Framework\DataObject;
 use Magento\Sales\Api\Data\OrderItemInterface;
@@ -94,5 +96,38 @@ class PostedCustomOptions
                 $customOption->setData(CustomOptionInterface::OPTION_VALUE, $value);
             }
         }
+    }
+
+    /**
+     * Takes the posted image off every option that is no File option of the product, and gives their ids.
+     *
+     * Core's CustomOption::getOptionValue stores the image of any option posted as "file" with a file_info while
+     * the row is saved, whatever the catalog's option is, and puts its facts in the buy request. Without the
+     * image the option keeps the value it was posted with. Only extension attributes of Magento's generated
+     * kind are changed; another implementation keeps its image.
+     *
+     * @param OrderItemInterface $item
+     * @param int[] $fileOptionIds the product's File options
+     * @return int[] the ids of the options whose image was taken off
+     */
+    public function dropFileInfoOfOtherOptions(OrderItemInterface $item, array $fileOptionIds): array
+    {
+        $posted = $item->getProductOption()?->getExtensionAttributes()?->getCustomOptions();
+        $dropped = [];
+        foreach (is_array($posted) ? $posted : [] as $customOption) {
+            if (!$customOption instanceof CustomOptionInterface
+                || in_array((int) $customOption->getOptionId(), $fileOptionIds, true)
+            ) {
+                continue;
+            }
+            $extension = $customOption->getExtensionAttributes();
+            if ($extension instanceof CustomOptionExtensionInterface && $extension instanceof AbstractSimpleObject
+                && $extension->getFileInfo() !== null
+            ) {
+                $extension->setData('file_info', null);
+                $dropped[] = (int) $customOption->getOptionId();
+            }
+        }
+        return $dropped;
     }
 }
