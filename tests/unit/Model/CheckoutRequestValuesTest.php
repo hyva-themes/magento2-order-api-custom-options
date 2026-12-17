@@ -127,10 +127,10 @@ class CheckoutRequestValuesTest extends TestCase
     }
 
     /**
-     * A value that is no stored date keeps its posted form.
+     * A value that is not a stored date keeps its posted form.
      */
     #[Test]
-    public function aValueThatIsNoStoredDateKeepsItsPostedForm(): void
+    public function aValueThatIsNotAStoredDateKeepsItsPostedForm(): void
     {
         $date = $this->date(['use_calendar' => '0', 'time_format' => '12h', 'date_fields_order' => 'm,d,y']);
 

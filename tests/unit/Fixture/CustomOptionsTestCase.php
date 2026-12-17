@@ -75,7 +75,7 @@ abstract class CustomOptionsTestCase extends TestCase
     /**
      * A custom option of the catalog.
      *
-     * A text option's type is core's own Text type, which trims the value, normalises its newlines and checks
+     * A text option's type is core's own Text type, which trims the value, normalizes its newlines and checks
      * its length.
      *
      * @param int $id

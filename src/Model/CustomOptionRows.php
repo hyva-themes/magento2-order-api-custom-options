@@ -167,7 +167,7 @@ class CustomOptionRows
     }
 
     /**
-     * Takes a posted image off every posted option that is no File option of the owner, so the save never stores
+     * Takes a posted image off every posted option that is not a File option of the owner, so the save never stores
      * it.
      *
      * @param int[] $fileOptionIds the owner's File options
@@ -178,7 +178,7 @@ class CustomOptionRows
         $dropped = $this->postedOptions->dropFileInfo($item, $otherOptionIds);
         if ($dropped !== []) {
             $this->logger->warning(
-                'An image posted in file_info for an option that is no File option of the product was not stored.',
+                'An image posted in file_info for an option that is not a File option of the product was not stored.',
                 ['sku' => $item->getSku(), 'product_id' => $item->getProductId(), 'option_ids' => $dropped],
             );
         }

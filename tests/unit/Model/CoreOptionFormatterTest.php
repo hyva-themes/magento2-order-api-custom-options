@@ -188,7 +188,7 @@ class CoreOptionFormatterTest extends CustomOptionsTestCase
      *
      * @return array
      */
-    public static function listValuesToNormalise(): array
+    public static function listValuesToNormalize(): array
     {
         return [
             'a value twice' => ['checkbox', '33,33', '33'],
@@ -207,7 +207,7 @@ class CoreOptionFormatterTest extends CustomOptionsTestCase
      * @param string $given
      */
     #[Test]
-    #[DataProvider('listValuesToNormalise')]
+    #[DataProvider('listValuesToNormalize')]
     public function eachValueIdIsGivenToCoreOnceAndWithoutSpaces(string $type, string $posted, string $given): void
     {
         $core = $this->coreType([self::entry(7, 'Extras', 'Ribbon', $type)], '-RIB');
@@ -511,7 +511,7 @@ class CoreOptionFormatterTest extends CustomOptionsTestCase
     }
 
     /**
-     * A value that is no text gives nothing.
+     * A value that is not text gives nothing.
      */
     #[Test]
     public function aValueThatIsNoTextGivesNothing(): void

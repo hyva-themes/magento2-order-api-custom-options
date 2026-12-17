@@ -142,7 +142,7 @@ class OptionOwnerResolverTest extends CustomOptionsTestCase
     }
 
     /**
-     * A parent that holds only some of the options is no owner.
+     * A parent that holds only some of the options is not an owner.
      */
     #[Test]
     public function aParentThatHoldsOnlySomeOfTheOptionsIsNoOwner(): void
@@ -155,7 +155,7 @@ class OptionOwnerResolverTest extends CustomOptionsTestCase
     }
 
     /**
-     * A parent that is no configurable is no owner.
+     * A parent that is not a configurable is not an owner.
      */
     #[Test]
     public function aParentThatIsNoConfigurableIsNoOwner(): void
@@ -168,7 +168,7 @@ class OptionOwnerResolverTest extends CustomOptionsTestCase
     }
 
     /**
-     * A parent the catalog no longer holds is no owner.
+     * A parent the catalog no longer holds is not an owner.
      */
     #[Test]
     public function aParentTheCatalogNoLongerHoldsIsNoOwner(): void

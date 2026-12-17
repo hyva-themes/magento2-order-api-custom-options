@@ -135,8 +135,8 @@ class CoreOptionFormatter
      * Leaves out an option id the product does not hold, and a list option naming a value it does not hold.
      * They stay in the row's buy request.
      *
-     * @return array|null null: a file option without a stored photo, or another option's value that is no text
-     * @throws LocalizedException a date or time that is no stored date; the row is left as posted
+     * @return array|null null: a file option without a stored photo, or another option's value that is not text
+     * @throws LocalizedException a date or time that is not a stored date; the row is left as posted
      */
     private function optionsTheCatalogHolds(Product $product, array $requested): ?array
     {
@@ -166,7 +166,7 @@ class CoreOptionFormatter
                 }
                 if ($this->requestValues->storedDate($value) === null) {
                     throw new LocalizedException(__(
-                        'The date or time "%1" of option %2 is no date Magento stores (%3).',
+                        'The date or time "%1" of option %2 is not a date Magento stores (%3).',
                         $value,
                         $optionId,
                         CheckoutRequestValues::STORED_FORMAT,

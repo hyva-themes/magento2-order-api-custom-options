@@ -58,7 +58,7 @@ class StoredItemOptions
     }
 
     /**
-     * Decodes stored options; anything that is no non-empty array gives an empty one.
+     * Decodes stored options; anything that is not a non-empty array gives an empty one.
      *
      * @param mixed $stored
      * @return array

@@ -71,7 +71,7 @@ class CheckoutRequestValues
     }
 
     /**
-     * Gives the date a stored date or time value names, or null when the value is no stored date.
+     * Gives the date a stored date or time value names, or null when the value is not a stored date.
      *
      * PHP's parser reads 2026-02-31 as 3 March and 24:00 as the next day. A value is a stored date only when it
      * reads back exactly as posted, so a date that names no day of the calendar is never written as another one.
@@ -86,7 +86,7 @@ class CheckoutRequestValues
      * Gives a date or time as the storefront's drop-downs post it, with the stored value beside it.
      *
      * @param DefaultType $type core's date option type, for the store view's settings
-     * @return string|array the value as posted where the store view uses a calendar or the value is no stored date
+     * @return string|array the value as posted where the store view uses a calendar or the value is not a stored date
      */
     private function dateForm(Option $option, DefaultType $type, string $value): string|array
     {

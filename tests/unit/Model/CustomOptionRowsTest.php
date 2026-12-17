@@ -388,7 +388,7 @@ class CustomOptionRowsTest extends CustomOptionsTestCase
     }
 
     /**
-     * A row that is no order item model is left alone.
+     * A row that is not an order item model is left alone.
      */
     #[Test]
     public function aRowThatIsNoOrderItemModelIsLeftAlone(): void
@@ -555,7 +555,7 @@ class CustomOptionRowsTest extends CustomOptionsTestCase
     }
 
     /**
-     * A file_info posted on an option that is no File option, or on an option the product does not hold, is
+     * A file_info posted on an option that is not a File option, or on an option the product does not hold, is
      * dropped before Magento's save could store the image; the posted value stays.
      */
     #[Test]
@@ -581,7 +581,7 @@ class CustomOptionRowsTest extends CustomOptionsTestCase
         self::assertSame(['5' => 'file', '77' => 'file', '9' => self::photoFacts('art.png')], (new PostedCustomOptions())->read($row));
         self::assertCount(1, $this->stored);
         self::assertSame(
-            'An image posted in file_info for an option that is no File option of the product was not stored.',
+            'An image posted in file_info for an option that is not a File option of the product was not stored.',
             $this->logged[0][0],
         );
         self::assertSame([5, 77], $this->logged[0][1]['option_ids']);
