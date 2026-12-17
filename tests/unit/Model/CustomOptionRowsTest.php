@@ -67,6 +67,12 @@ class CustomOptionRowsTest extends TestCase
     /** @var string[] the titles of the photos copied to the order folder */
     private array $copied = [];
 
+    /** @var array<int, array{0: string, 1: array}> the errors logged */
+    private array $errors = [];
+
+    /** @var bool whether the copy leaves the order folder without the file, as core does when it gives up */
+    private bool $copyFails = false;
+
     /** @var callable[] what runs when the order's save commits */
     private array $commitCallbacks = [];
 
@@ -460,6 +466,34 @@ class CustomOptionRowsTest extends TestCase
     }
 
     /**
+     * A photo the copy did not put in the order folder is logged with what to copy where.
+     */
+    #[Test]
+    public function aPhotoTheCopyDidNotPutInTheOrderFolderIsLogged(): void
+    {
+        $this->owner = fn (): OptionOwner => new OptionOwner($this->print(['options' => [
+            self::entryOf(9, 'Artwork', 'art.png', 'file'),
+        ]]), 'print');
+        $this->images[9] = $this->image('art.png');
+        $this->copyFails = true;
+        $row = $this->posted(43, 'print', ['9' => 'file']);
+        $order = $this->createMock(\Magento\Sales\Model\Order::class);
+        $order->method('getIncrementId')->willReturn('000000042');
+        $row->setOrder($order);
+
+        $this->rows()->complete($this->order([$row]));
+        $row->setItemId(301);
+        ($this->commitCallbacks[0])();
+
+        self::assertCount(1, $this->errors);
+        [$message, $context] = $this->errors[0];
+        self::assertStringContainsString('was not copied to the order folder', $message);
+        self::assertSame('000000042', $context['order']);
+        self::assertSame('custom_options/quote/a/r/art.png', $context['quote_path']);
+        self::assertSame('custom_options/order/a/r/art.png', $context['order_path']);
+    }
+
+    /**
      * A save that never stored the row copies nothing.
      */
     #[Test]
@@ -673,6 +707,9 @@ class CustomOptionRowsTest extends TestCase
         $logger->method('warning')->willReturnCallback(function ($message, array $context): void {
             $this->logged[] = [$message, $context];
         });
+        $logger->method('error')->willReturnCallback(function ($message, array $context): void {
+            $this->errors[] = [$message, $context];
+        });
         return new CustomOptionRows(
             new PostedCustomOptions(),
             $owners,
@@ -722,8 +759,9 @@ class CustomOptionRowsTest extends TestCase
     private function photoCopy(): PhotoCopy
     {
         $copy = $this->createMock(PhotoCopy::class);
-        $copy->method('toOrderFolder')->willReturnCallback(function (array $facts): void {
+        $copy->method('toOrderFolder')->willReturnCallback(function (array $facts): bool {
             $this->copied[] = $facts['title'];
+            return !$this->copyFails;
         });
         return $copy;
     }

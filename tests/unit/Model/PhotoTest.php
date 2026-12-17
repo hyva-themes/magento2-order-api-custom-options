@@ -264,7 +264,41 @@ class PhotoTest extends TestCase
         $factory = $this->createMock(OptionTypeFactory::class);
         $factory->method('create')->with(File::class)->willReturn($file);
 
-        (new PhotoCopy($factory, new Json()))->toOrderFolder($facts);
+        self::assertTrue($this->photoCopy($factory, [$facts['order_path']])->toOrderFolder($facts));
+    }
+
+    /**
+     * A copy core gave up on, which core does without a word, is reported.
+     */
+    #[Test]
+    public function aCopyCoreGaveUpOnIsReported(): void
+    {
+        $file = $this->getMockBuilder(File::class)->disableOriginalConstructor()
+            ->onlyMethods(['copyQuoteToOrder'])->getMock();
+        $file->method('copyQuoteToOrder')->willReturnSelf();
+        $factory = $this->createMock(OptionTypeFactory::class);
+        $factory->method('create')->willReturn($file);
+
+        self::assertFalse($this->photoCopy($factory, [])->toOrderFolder([
+            'quote_path' => 'custom_options/quote/a/r/art.png',
+            'order_path' => 'custom_options/order/a/r/art.png',
+        ]));
+    }
+
+    /**
+     * Core's copy over a media folder holding the given files once it ran.
+     *
+     * @param OptionTypeFactory $factory
+     * @param string[] $files
+     * @return PhotoCopy
+     */
+    private function photoCopy(OptionTypeFactory $factory, array $files): PhotoCopy
+    {
+        $media = $this->createMock(ReadInterface::class);
+        $media->method('isFile')->willReturnCallback(static fn (string $path): bool => in_array($path, $files, true));
+        $filesystem = $this->createMock(Filesystem::class);
+        $filesystem->method('getDirectoryRead')->willReturn($media);
+        return new PhotoCopy($factory, new Json(), $filesystem);
     }
 
     /**

@@ -210,7 +210,8 @@ class CustomOptionRows
      * Writes the options list and the sku on the row, and the buy request's values in the checkout's shape.
      *
      * Every other key of the row's product options stays. Each photo is copied to the order folder once the
-     * order's save commits; a save that fails copies nothing.
+     * order's save commits; a save that fails copies nothing. A copy that leaves the order folder without the file
+     * is logged as an error with the order and both paths.
      *
      * @param Item $item
      * @param FormattedOptions $formatted
@@ -227,8 +228,17 @@ class CustomOptionRows
         $this->postedOptions->replaceValues($item, $formatted->buyRequestValues);
         foreach ($photos as $facts) {
             $this->orderResource->addCommitCallback(function () use ($item, $facts): void {
-                if ($item->getItemId()) {
-                    $this->photoCopy->toOrderFolder($facts);
+                if ($item->getItemId() && !$this->photoCopy->toOrderFolder($facts)) {
+                    $this->logger->error(
+                        'A photo of an order was not copied to the order folder, so its link in the admin and the'
+                        . ' customer\'s account leads nowhere. Copy quote_path to order_path in pub/media.',
+                        [
+                            'order' => $item->getOrder()?->getIncrementId(),
+                            'sku' => $item->getSku(),
+                            'quote_path' => $facts['quote_path'] ?? null,
+                            'order_path' => $facts['order_path'] ?? null,
+                        ],
+                    );
                 }
             });
         }
