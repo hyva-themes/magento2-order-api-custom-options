@@ -138,6 +138,10 @@ A bundle row with `custom_options` gets its options list and the options' sku pa
 
 A bundle with a fixed sku then has the checkout's sku. On a bundle with a dynamic sku, the checkout also appends the chosen selections' skus after the options' parts. This module doesn't, so such a row's sku stops after the options' parts.
 
+### Downloadable products
+
+A downloadable product's custom options are stored like any other row's. The download itself is outside this package. Magento's order API doesn't write the download data the checkout writes on the row (`links`, `is_downloadable` and `real_product_type`), so Magento creates no purchased download for an order placed through the API, with or without this package.
+
 ## When a line can't be completed
 
 The module never refuses an order over its custom options. It works out the whole result for a row first, and changes the row only when that result is good. Otherwise the row stays exactly as the order API stores it without the module: the choices in the buy request, no options list, the product's own sku.
