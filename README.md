@@ -130,6 +130,8 @@ Without that module, Magento doesn't link the two rows, and the configurable row
 
 **As the child alone**, one simple row with the child's id and sku, with the configurable's custom options on it. The module then formats them through the configurable: the row gets the options list of the configurable's checkout row, and the child's sku with the options' parts. This works when the child belongs to exactly one configurable, and that configurable holds every option the row names. Otherwise the row is left as posted.
 
+Such a row shows the configurable's option on the order, but a reorder can't bring it back. A reorder loads the row's product again, and that is the simple product, which doesn't have the configurable's option. The option and its price are not carried into the new cart. With `hyva-themes/magento2-order-api-configurables` installed, post the sale as two rows instead: it is then stored as two rows, as the checkout stores it.
+
 ### Bundles
 
 A bundle row with `custom_options` gets its options list and the options' sku parts like any other row. With [`hyva-themes/magento2-order-api-bundles`](https://github.com/hyva-themes/magento2-order-api-bundles) installed, the bundle is linked first and keeps everything that module writes.
