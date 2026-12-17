@@ -149,6 +149,13 @@ class CoreOptionFormatter
             if (!is_scalar($value)) {
                 return null;
             }
+            if ($option->getGroupByType() === ProductCustomOptionInterface::OPTION_GROUP_TEXT) {
+                $text = $this->preparedText($option, $product, (string) $value);
+                if ($text !== null) {
+                    $chosen[(int) $optionId] = $text;
+                }
+                continue;
+            }
             if ($option->getGroupByType() === ProductCustomOptionInterface::OPTION_GROUP_SELECT
                 && !$this->holdsEveryValue($option, (string) $value)
             ) {
@@ -157,6 +164,32 @@ class CoreOptionFormatter
             $chosen[(int) $optionId] = (string) $value;
         }
         return $chosen;
+    }
+
+    /**
+     * Gives a text as core's text option prepares it at checkout, or null when nothing of it is left.
+     *
+     * The cart preparation without the required check takes a text value as given. At checkout core's text
+     * option takes the spaces off its ends, writes every newline as \n and refuses a text longer than the
+     * option's limit; it does the same here. A text of spaces alone is left out, as at checkout, also where the
+     * option is required.
+     *
+     * @param Option $option a Field or Area option
+     * @param Product $product
+     * @param string $value as posted
+     * @return string|null
+     * @throws \Magento\Framework\Exception\LocalizedException a text longer than the option's limit; the row is
+     *     left as posted, as the checkout refuses the line
+     */
+    private function preparedText(Option $option, Product $product, string $value): ?string
+    {
+        $type = $option->groupFactory($option->getType())
+            ->setOption($option)
+            ->setProduct($product)
+            ->setProcessMode(AbstractType::PROCESS_MODE_LITE);
+        $type->validateUserValue([$option->getId() => $value]);
+        $prepared = $type->prepareForCart();
+        return is_string($prepared) && $prepared !== '' ? $prepared : null;
     }
 
     /**

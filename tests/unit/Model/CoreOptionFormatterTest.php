@@ -15,6 +15,7 @@ use Hyva\OrderApiCustomOptions\Model\OptionOwner;
 use Hyva\OrderApiCustomOptions\Test\Unit\Fixture\CatalogMocks;
 use Magento\Catalog\Model\Product\Type\AbstractType;
 use Magento\Catalog\Model\Product\Type\Simple;
+use Magento\Framework\Exception\LocalizedException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -441,6 +442,93 @@ class CoreOptionFormatterTest extends TestCase
 
         self::assertEquals($first, $second);
         self::assertSame('cushion-A', $second->sku);
+    }
+
+    /**
+     * Text as posted, with what core's text option makes of it at checkout.
+     *
+     * @return array
+     */
+    public static function textsCoreTrims(): array
+    {
+        return [
+            'spaces around' => ['  LBH  ', 'LBH'],
+            'windows newlines' => ["  First\r\nSecond  ", "First\nSecond"],
+            'old mac newlines' => ["First\rSecond", "First\nSecond"],
+            'multibyte' => ['ÄÖÜ', 'ÄÖÜ'],
+        ];
+    }
+
+    /**
+     * A text is given to core as core's text option prepares it at checkout, and the buy request keeps it as posted.
+     *
+     * @param string $posted
+     * @param string $prepared
+     */
+    #[Test]
+    #[DataProvider('textsCoreTrims')]
+    public function aTextIsGivenToCoreAsCoresTextOptionPreparesIt(string $posted, string $prepared): void
+    {
+        $type = $this->coreType([self::entry(5, 'Monogram', $prepared)]);
+        $product = $this->product(40, 'cushion', 'simple', [$this->option(5, 'text', [], 13)], $type);
+
+        $result = $this->formatter()->format(new OptionOwner($product, 'cushion'), ['5' => $posted], 1.0);
+
+        self::assertSame([5 => $prepared], $this->typeCalls[0][1]['options']);
+        self::assertArrayNotHasKey(5, $result->buyRequestValues, 'the buy request keeps the text as posted');
+    }
+
+    /**
+     * A text of spaces alone is left out, as core leaves it out at checkout, also when the option is required.
+     */
+    #[Test]
+    public function aTextOfSpacesAloneIsLeftOut(): void
+    {
+        $type = $this->coreType([self::entry(6, 'Dedication', 'For Ann')]);
+        $product = $this->product(40, 'cushion', 'simple', [
+            $this->option(5, 'text', [], 0, true),
+            $this->option(6, 'text'),
+        ], $type);
+
+        $result = $this->formatter()->format(
+            new OptionOwner($product, 'cushion'),
+            ['5' => '   ', '6' => 'For Ann'],
+            1.0,
+        );
+
+        self::assertNotNull($result);
+        self::assertSame([6 => 'For Ann'], $this->typeCalls[0][1]['options']);
+    }
+
+    /**
+     * A text over the option's limit is refused as the checkout refuses it, and core is not asked.
+     */
+    #[Test]
+    public function aTextOverTheOptionsLimitIsRefusedAsTheCheckoutRefusesIt(): void
+    {
+        $type = $this->coreType([self::entry(5, 'Monogram', 'ABCDE')]);
+        $product = $this->product(40, 'cushion', 'simple', [$this->option(5, 'text', [], 3)], $type);
+
+        try {
+            $this->formatter()->format(new OptionOwner($product, 'cushion'), ['5' => 'ABCDE'], 1.0);
+            self::fail('an over-long text is refused');
+        } catch (LocalizedException $refusal) {
+            self::assertSame('The text is too long. Shorten the text and try again.', $refusal->getMessage());
+        }
+        self::assertSame([], $this->typeCalls);
+    }
+
+    /**
+     * The limit counts characters, after the spaces around are taken off.
+     */
+    #[Test]
+    public function theLimitCountsCharactersAfterTheSpacesAroundAreTakenOff(): void
+    {
+        $type = $this->coreType([self::entry(5, 'Monogram', 'ÄÖÜ')]);
+        $product = $this->product(40, 'cushion', 'simple', [$this->option(5, 'text', [], 3)], $type);
+
+        self::assertNotNull($this->formatter()->format(new OptionOwner($product, 'cushion'), ['5' => ' ÄÖÜ '], 1.0));
+        self::assertSame([5 => 'ÄÖÜ'], $this->typeCalls[0][1]['options']);
     }
 
     /**

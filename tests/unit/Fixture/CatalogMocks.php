@@ -13,8 +13,13 @@ use Hyva\OrderApiCustomOptions\Model\CheckoutRequestValues;
 use Hyva\OrderApiCustomOptions\Model\PhotoEntry;
 use Magento\Catalog\Model\Product;
 use Magento\Catalog\Model\Product\Option;
+use Magento\Catalog\Model\Product\Option\Type\Text;
 use Magento\Catalog\Model\Product\Type\Simple;
+use Magento\Checkout\Model\Session as CheckoutSession;
+use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\DataObject;
+use Magento\Framework\Escaper;
+use Magento\Framework\Stdlib\StringUtils;
 use PHPUnit\Framework\MockObject\MockObject;
 
 /**
@@ -56,15 +61,25 @@ trait CatalogMocks
     /**
      * A custom option of the catalog.
      *
+     * A text option's type is core's own Text type, which trims the value, normalises its newlines and checks
+     * its length.
+     *
      * @param int $id
      * @param string $group core's option group: text, select, date or file
      * @param int[] $valueIds the values a list option holds
+     * @param int $maxCharacters a text option's limit; 0 for none
+     * @param bool $required
      */
-    private function option(int $id, string $group, array $valueIds = []): Option&MockObject
-    {
+    private function option(
+        int $id,
+        string $group,
+        array $valueIds = [],
+        int $maxCharacters = 0,
+        bool $required = false,
+    ): Option&MockObject {
         $option = $this->getMockBuilder(Option::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['getId', 'getGroupByType', 'getValueById'])
+            ->onlyMethods(['getId', 'getGroupByType', 'getValueById', 'groupFactory'])
             ->getMock();
         $option->method('getId')->willReturn((string) $id);
         $option->method('getGroupByType')->willReturn($group);
@@ -73,6 +88,15 @@ trait CatalogMocks
                 ? new DataObject(['option_type_id' => $valueId])
                 : null,
         );
+        if ($group === 'text') {
+            $option->method('groupFactory')->willReturnCallback(fn (): Text => new Text(
+                $this->createMock(CheckoutSession::class),
+                $this->createMock(ScopeConfigInterface::class),
+                $this->createMock(Escaper::class),
+                new StringUtils(),
+            ));
+        }
+        $option->setData(['max_characters' => $maxCharacters, 'is_require' => $required]);
         return $option;
     }
 
