@@ -54,6 +54,22 @@ class PhotoOptionTest extends CustomOptionsStoreCase
     ];
 
     /**
+     * The files under media/custom_options when the case started.
+     *
+     * @var array<string, true>
+     */
+    private array $filesBefore = [];
+
+    /**
+     * Starts a case: notes the files already stored, so the photos the case stores can be told from them.
+     */
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->filesBefore = array_fill_keys($this->customOptionFiles(), true);
+    }
+
+    /**
      * Ends a case: removes the photos it stored.
      */
     protected function tearDown(): void
@@ -388,8 +404,12 @@ class PhotoOptionTest extends CustomOptionsStoreCase
             true,
             is_array($stored) && isset($stored['secret_key']),
         );
-        $copies = array_filter($this->storedPhotos(), static fn (string $path): bool => str_contains($path, $name));
-        $this->expect('the photo is stored once', 1, count($copies));
+        $this->expect('the photo is stored once', 1, count($this->storedPhotos()));
+        $this->expect(
+            'the stored copy is the one the buy request names',
+            [(string) ($stored['quote_path'] ?? '')],
+            $this->storedPhotos(),
+        );
         self::assertSame([], $this->differences, implode("\n", $this->differences));
     }
 
@@ -583,11 +603,26 @@ class PhotoOptionTest extends CustomOptionsStoreCase
     }
 
     /**
-     * The photos of this run under media/custom_options.
+     * The photos this case stored under media/custom_options: every file that was not there when it started.
+     *
+     * The module stores a photo under a random name, so a stored copy is found by being new, not by its name.
      *
      * @return string[]
      */
     private function storedPhotos(): array
+    {
+        return array_values(array_filter(
+            $this->customOptionFiles(),
+            fn (string $path): bool => !isset($this->filesBefore[$path]),
+        ));
+    }
+
+    /**
+     * Every file under media/custom_options/quote and media/custom_options/order.
+     *
+     * @return string[]
+     */
+    private function customOptionFiles(): array
     {
         $media = $this->media();
         $found = [];
@@ -596,7 +631,7 @@ class PhotoOptionTest extends CustomOptionsStoreCase
                 continue;
             }
             foreach ($media->readRecursively($folder) as $path) {
-                if (str_contains($path, 'photo-' . self::$stamp) && $media->isFile($path)) {
+                if ($media->isFile($path)) {
                     $found[] = $path;
                 }
             }
