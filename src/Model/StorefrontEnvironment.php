@@ -35,14 +35,17 @@ class StorefrontEnvironment
     /**
      * Runs the work as a storefront request of the store view, and puts the environment back after it.
      *
+     * The environment is put back also when starting it throws: core records the environment it found before
+     * it changes the store, the design and the locale, and starts no other emulation until it is stopped.
+     *
      * @param int $storeId
      * @param callable $work
      * @return mixed what the work returns
      */
     public function run(int $storeId, callable $work): mixed
     {
-        $this->emulation->startEnvironmentEmulation($storeId, Area::AREA_FRONTEND, true);
         try {
+            $this->emulation->startEnvironmentEmulation($storeId, Area::AREA_FRONTEND, true);
             return $work();
         } finally {
             $this->emulation->stopEnvironmentEmulation();

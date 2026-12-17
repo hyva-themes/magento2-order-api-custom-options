@@ -56,6 +56,40 @@ class StorefrontEnvironmentTest extends TestCase
     }
 
     /**
+     * The environment is put back when starting it throws, and the next store view's work runs in its own.
+     */
+    #[Test]
+    public function theEnvironmentIsPutBackWhenStartingItThrows(): void
+    {
+        $failStart = true;
+        $emulation = $this->createMock(Emulation::class);
+        $emulation->method('startEnvironmentEmulation')->willReturnCallback(
+            function ($storeId) use (&$failStart): void {
+                $this->steps[] = 'start ' . $storeId;
+                if ($failStart) {
+                    $failStart = false;
+                    throw new \RuntimeException('the translation of store 3 could not be loaded');
+                }
+            },
+        );
+        $emulation->method('stopEnvironmentEmulation')->willReturnCallback(function () use ($emulation): Emulation {
+            $this->steps[] = 'stop';
+            return $emulation;
+        });
+        $environment = new StorefrontEnvironment($emulation);
+
+        try {
+            $environment->run(3, fn () => $this->steps[] = 'work 3');
+            self::fail('the start\'s failure reaches the caller');
+        } catch (\RuntimeException $failure) {
+            self::assertSame('the translation of store 3 could not be loaded', $failure->getMessage());
+        }
+        $environment->run(4, fn () => $this->steps[] = 'work 4');
+
+        self::assertSame(['start 3', 'stop', 'start 4', 'work 4', 'stop'], $this->steps);
+    }
+
+    /**
      * Throwing work.
      */
     private function throwingWork(): never
