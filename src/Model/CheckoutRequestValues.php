@@ -24,12 +24,14 @@ use Magento\Catalog\Model\Product\Option\Type\DefaultType;
  *
  * - A list option: core's own Select::prepareOptionValueForRequest, which Magento's admin uses to rebuild a
  *   buy request from a stored value.
- * - A date or time, where the store view enters it in drop-downs (catalog/custom_options/use_calendar off,
- *   Magento's default): the fields the storefront's drop-downs post (Block\Product\View\Options\Type\Date: month,
- *   day and year in the order of catalog/custom_options/date_fields_order, then hour, minute and, in a 12-hour
- *   store, day_part; numbers without leading zeros), then date_internal, which core's Date::prepareForCart adds.
- * - Every other value, and a date where the store view enters it in a calendar: as posted. The calendar posts the
- *   date as the browser's date picker writes it.
+ * - A Time, and a Date or Date & Time where the store view enters dates in drop-downs
+ *   (catalog/custom_options/use_calendar off, Magento's default): the fields the storefront's drop-downs post
+ *   (Block\Product\View\Options\Type\Date: month, day and year in the order of
+ *   catalog/custom_options/date_fields_order, then hour, minute and, in a 12-hour store, day_part; numbers without
+ *   leading zeros), then date_internal, which core's Date::prepareForCart adds. The calendar setting changes only
+ *   the date part of the form, so a Time is entered in drop-downs either way.
+ * - Every other value, and a Date or Date & Time where the store view enters dates in a calendar: as posted. The
+ *   calendar posts the date as the browser's date picker writes it.
  */
 class CheckoutRequestValues
 {
@@ -86,16 +88,20 @@ class CheckoutRequestValues
      * Gives a date or time as the storefront's drop-downs post it, with the stored value beside it.
      *
      * @param DefaultType $type core's date option type, for the store view's settings
-     * @return string|array the value as posted where the store view uses a calendar or the value is not a stored date
+     * @return string|array the value as posted for an option with a date where the store view uses a calendar, or
+     *     for a value that is not a stored date
      */
     private function dateForm(Option $option, DefaultType $type, string $value): string|array
     {
         $date = $this->storedDate($value);
-        if ($date === null || (bool) $type->getConfigData('use_calendar')) {
+        $optionType = $option->getType();
+        if ($date === null
+            || ($optionType !== ProductCustomOptionInterface::OPTION_TYPE_TIME
+                && (bool) $type->getConfigData('use_calendar'))
+        ) {
             return $value;
         }
         $form = [];
-        $optionType = $option->getType();
         if ($optionType !== ProductCustomOptionInterface::OPTION_TYPE_TIME) {
             $fields = ['m' => ['month', 'n'], 'd' => ['day', 'j'], 'y' => ['year', 'Y']];
             $order = (string) ($type->getConfigData('date_fields_order') ?: self::DEFAULT_DATE_FIELDS_ORDER);

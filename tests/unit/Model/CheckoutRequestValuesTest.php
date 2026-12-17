@@ -116,14 +116,42 @@ class CheckoutRequestValuesTest extends TestCase
     }
 
     /**
-     * A store view that enters dates in a calendar keeps the posted value.
+     * The three date and time types in a store view that enters dates in a calendar, with what the buy request
+     * keeps: the posted value where the option holds a date, the time's drop-down fields where it holds none.
+     *
+     * @return array
+     */
+    public static function datesAndTimesWithACalendar(): array
+    {
+        return [
+            'date' => ['date', '2026-12-24 00:00:00', '12h', '2026-12-24 00:00:00'],
+            'date and time' => ['date_time', '2026-12-24 14:30:00', '12h', '2026-12-24 14:30:00'],
+            'time, 12-hour store' => ['time', '2026-12-15 14:30:00', '12h',
+                ['hour' => '2', 'minute' => '30', 'day_part' => 'pm', 'date_internal' => '2026-12-15 14:30:00']],
+            'time, 24-hour store' => ['time', '2026-12-15 14:30:00', '24h',
+                ['hour' => '14', 'minute' => '30', 'date_internal' => '2026-12-15 14:30:00']],
+        ];
+    }
+
+    /**
+     * A calendar changes only the date part: an option with a date keeps the posted value, a time gets its fields.
+     *
+     * @param string $type
+     * @param string $value
+     * @param string $timeFormat
+     * @param string|array $expected
      */
     #[Test]
-    public function aStoreViewWithACalendarKeepsThePostedValue(): void
-    {
-        $date = $this->date(['use_calendar' => '1', 'time_format' => '12h', 'date_fields_order' => 'm,d,y']);
+    #[DataProvider('datesAndTimesWithACalendar')]
+    public function aCalendarChangesOnlyTheDatePart(
+        string $type,
+        string $value,
+        string $timeFormat,
+        string|array $expected,
+    ): void {
+        $date = $this->date(['use_calendar' => '1', 'time_format' => $timeFormat, 'date_fields_order' => 'm,d,y']);
 
-        self::assertSame('2026-12-24 00:00:00', $this->shape('date', 'date', $date, '2026-12-24 00:00:00'));
+        self::assertSame($expected, $this->shape($type, 'date', $date, $value));
     }
 
     /**

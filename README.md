@@ -202,7 +202,7 @@ The integration tests compare a row posted through the API with the checkout's r
 | `info_buyRequest` | `super_attribute` | a configurable sold as its child carries no configurable attributes |
 | `product_options.options`, `info_buyRequest` | a photo's `quote_path`, `order_path` and `fullpath` | each stored copy of a photo gets a name of its own |
 | `product_options.options` | a photo's link (`url` in the stored value, the link in the shown value) | the checkout's names its cart item option; the posted row's names its stored file |
-| `info_buyRequest` | `options` of a date or time, where the store view enters dates in a calendar (`catalog/custom_options/use_calendar`) | the calendar posts the date as the browser's date picker writes it, which the stored value doesn't say; the posted value is kept |
+| `info_buyRequest` | `options` of a Date or Date & Time, where the store view enters dates in a calendar (`catalog/custom_options/use_calendar`) | the calendar posts the date as the browser's date picker writes it, which the stored value doesn't say; the posted value is kept. A Time has no date to pick, so it gets the checkout's drop-down fields with or without the calendar. |
 | `info_buyRequest` | `qty` | a number at checkout, the ordered quantity Magento rebuilds through the API |
 
 Two columns depend on what the client posts. The checkout stores the product's cost in `base_cost`, and `NULL` when the product has none, and `NULL` in `qty_backordered` unless the line was backordered. A client that leaves them out gets the column's default, 0. Post them as the checkout would: `"base_cost"` with the product's cost or `null`, `"qty_backordered": null`.

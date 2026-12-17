@@ -22,6 +22,7 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/).
 * A store view whose environment fails to start for one row is put back before the next row, so the next row is formatted in its own store view.
 * A photo's link is checked step by step: a file of `custom_options/order` whose name has two dots inside it, such as `artwork..final.png`, is served, and a path with a `..`, `.` or empty step is refused.
 * The buy request keeps the options in the checkout's shape: a Checkbox or Multiple Select as a list of value ids, a date or time as the fields the storefront's drop-downs post with `date_internal`.
+* A Time option gets the checkout's buy request, its drop-down fields with `date_internal`, also where the store view enters dates in a calendar. The calendar replaces only the date drop-downs, so a Date or Date & Time option keeps the posted value there.
 * A bundle row gets its options list and the options' sku parts. Everything `hyva-themes/magento2-order-api-bundles` writes on the row stays.
 * An order is never refused over its custom options. A row the module can't complete stays as the order API stores it. An option or value the catalog no longer holds is left out of the list and the sku, and the rest is written. A sku over 255 characters is stored as the checkout stores it, the first 255.
 * A row that is stored, has a parent row, or already has its options list is left alone, so saving an order again never writes the list or the sku parts twice.

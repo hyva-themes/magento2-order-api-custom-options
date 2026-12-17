@@ -204,6 +204,35 @@ class CheckoutYardstickTest extends CustomOptionsStoreCase
     }
 
     /**
+     * A time equals the checkout's in a store that enters dates in a calendar, in either time format.
+     *
+     * The calendar replaces only the date drop-downs; the storefront posts a time in its drop-downs either way.
+     *
+     * @param string $format
+     * @param array $time how the storefront form posts 14:30 in this store
+     */
+    #[DataProvider('timeFormats')]
+    public function testATimeEqualsTheCheckoutsInAStoreWithACalendar(string $format, array $time): void
+    {
+        $this->setConfig('catalog/custom_options/use_calendar', '1');
+        $this->setConfig('catalog/custom_options/time_format', $format);
+        $product = $this->simpleWithOptions('Formatter calendar time ' . $format, [
+            ['title' => 'Call at', 'type' => 'time', 'price' => 0.00],
+        ]);
+        $o = $this->readOptions($product['sku']);
+        $checkoutRow = $this->topRows($this->checkout([[$product['id'], ['qty' => 1, 'options' => [
+            $o['Call at']['id'] => $time,
+        ]]]]))[0];
+
+        $postedRow = $this->topRows($this->post([$this->itemLike($checkoutRow)]))[0];
+
+        $this->expectSameRow('time with a calendar, ' . $format, $checkoutRow, $postedRow);
+        $request = $this->options($postedRow)['info_buyRequest']['options'][$o['Call at']['id']] ?? null;
+        $this->expect('the buy request keeps the time\'s fields', true, is_array($request) && isset($request['hour']));
+        self::assertSame([], $this->differences, implode("\n", $this->differences));
+    }
+
+    /**
      * A store views titles and locale equal the checkouts.
      */
     public function testAStoreViewsTitlesAndLocaleEqualTheCheckouts(): void
