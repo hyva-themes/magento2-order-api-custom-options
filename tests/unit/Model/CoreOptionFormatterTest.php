@@ -187,6 +187,82 @@ class CoreOptionFormatterTest extends TestCase
     }
 
     /**
+     * List values as posted, with the value ids core is given and the buy request keeps.
+     *
+     * @return array
+     */
+    public static function listValuesToNormalise(): array
+    {
+        return [
+            'a value twice' => ['checkbox', '33,33', '33'],
+            'a value twice among others, the posted order kept' => ['checkbox', '33,31,33', '33,31'],
+            'spaces after the commas' => ['multiple', '33, 31', '33,31'],
+            'spaces around a drop-down value' => ['drop_down', ' 31 ', '31'],
+            'a radio value twice' => ['radio', '31,31', '31'],
+        ];
+    }
+
+    /**
+     * Each value id is given to core once and without spaces, and the buy request keeps the same ids.
+     *
+     * @param string $type
+     * @param string $posted
+     * @param string $given
+     */
+    #[Test]
+    #[DataProvider('listValuesToNormalise')]
+    public function eachValueIdIsGivenToCoreOnceAndWithoutSpaces(string $type, string $posted, string $given): void
+    {
+        $core = $this->coreType([self::entry(7, 'Extras', 'Ribbon', $type)], '-RIB');
+        $option = $this->option(7, 'select', [31, 32, 33]);
+        $option->setData('type', $type);
+        $product = $this->product(40, 'cushion', 'simple', [$option], $core);
+
+        $result = $this->formatter()->format(new OptionOwner($product, 'cushion'), ['7' => $posted], 1.0);
+
+        self::assertSame([7 => $given], $this->typeCalls[0][1]['options']);
+        self::assertSame([7 => $given], $result->buyRequestValues);
+    }
+
+    /**
+     * A drop-down or radio option naming two values is left out, as it names no value the option holds.
+     */
+    #[Test]
+    public function aSingleChoiceNamingTwoValuesIsLeftOut(): void
+    {
+        $core = $this->coreType([self::entry(5, 'Initials', 'JD')]);
+        $dropDown = $this->option(6, 'select', [31, 32]);
+        $dropDown->setData('type', 'drop_down');
+        $radio = $this->option(7, 'select', [31, 32]);
+        $radio->setData('type', 'radio');
+        $product = $this->product(40, 'cushion', 'simple', [$this->option(5, 'text'), $dropDown, $radio], $core);
+
+        $this->formatter()->format(
+            new OptionOwner($product, 'cushion'),
+            ['5' => 'JD', '6' => '31,32', '7' => '32, 31'],
+            1.0,
+        );
+
+        self::assertSame([5 => 'JD'], $this->typeCalls[0][1]['options']);
+    }
+
+    /**
+     * A list naming no value id at all is left out.
+     */
+    #[Test]
+    public function aListNamingAnEmptyValueIdIsLeftOut(): void
+    {
+        $core = $this->coreType([self::entry(5, 'Initials', 'JD')]);
+        $option = $this->option(7, 'select', [31, 32]);
+        $option->setData('type', 'checkbox');
+        $product = $this->product(40, 'cushion', 'simple', [$this->option(5, 'text'), $option], $core);
+
+        $this->formatter()->format(new OptionOwner($product, 'cushion'), ['5' => 'JD', '7' => '31,,32'], 1.0);
+
+        self::assertSame([5 => 'JD'], $this->typeCalls[0][1]['options']);
+    }
+
+    /**
      * Nothing left after the catalog check gives nothing and core is not asked.
      */
     #[Test]

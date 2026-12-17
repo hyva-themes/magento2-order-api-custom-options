@@ -39,6 +39,14 @@ class CoreOptionFormatter
     private const TYPES_WITH_OWN_OPTION_CODE = [Type::TYPE_SIMPLE, Type::TYPE_VIRTUAL];
 
     /**
+     * The list option types whose value is one value id, as core's Select type knows them.
+     */
+    private const SINGLE_SELECTION_TYPES = [
+        ProductCustomOptionInterface::OPTION_TYPE_DROP_DOWN,
+        ProductCustomOptionInterface::OPTION_TYPE_RADIO,
+    ];
+
+    /**
      * Takes the catalog reader and core's Simple type.
      *
      * @param CatalogCustomOptions $catalogOptions
@@ -94,27 +102,32 @@ class CoreOptionFormatter
         return new FormattedOptions(
             $options,
             mb_substr($sku, 0, self::SKU_LENGTH),
-            $this->buyRequestValues($product, $chosen),
+            $this->buyRequestValues($product, $chosen, $requested),
         );
     }
 
     /**
-     * Gives the chosen values whose shape in the checkout's buy request differs from the posted string.
+     * Gives the chosen values whose shape in the checkout's buy request differs from the posted value.
+     *
+     * A text stays as posted, as the checkout keeps the form's input in the buy request.
      *
      * @param Product $product
-     * @param array $chosen option id => posted value, of the options formatted
+     * @param array $chosen option id => value, of the options formatted, as core was given them
+     * @param array $requested option id => value, as posted
      * @return array option id => the value as the checkout keeps it
      */
-    private function buyRequestValues(Product $product, array $chosen): array
+    private function buyRequestValues(Product $product, array $chosen, array $requested): array
     {
         $held = $this->catalogOptions->byId($product);
         $values = [];
         foreach ($chosen as $optionId => $value) {
-            if (!is_string($value) || $value === '') {
+            if (!is_string($value) || $value === ''
+                || $held[$optionId]->getGroupByType() === ProductCustomOptionInterface::OPTION_GROUP_TEXT
+            ) {
                 continue;
             }
             $shaped = $this->requestValues->forBuyRequest($held[$optionId], $product, $value);
-            if ($shaped !== $value) {
+            if ($shaped !== ($requested[$optionId] ?? null)) {
                 $values[$optionId] = $shaped;
             }
         }
@@ -168,9 +181,11 @@ class CoreOptionFormatter
                 }
                 continue;
             }
-            if ($option->getGroupByType() === ProductCustomOptionInterface::OPTION_GROUP_SELECT
-                && !$this->holdsEveryValue($option, (string) $value)
-            ) {
+            if ($option->getGroupByType() === ProductCustomOptionInterface::OPTION_GROUP_SELECT) {
+                $valueIds = $this->valueIdsTheOptionHolds($option, (string) $value);
+                if ($valueIds !== null) {
+                    $chosen[(int) $optionId] = $valueIds;
+                }
                 continue;
             }
             $chosen[(int) $optionId] = (string) $value;
@@ -236,20 +251,27 @@ class CoreOptionFormatter
     }
 
     /**
-     * Says whether a list option holds every value id of a comma-separated list.
+     * Gives a list option's value ids as core's checkout validation accepts them, or null when it would not.
+     *
+     * Each id is taken without spaces and once, in the posted order. Every id has to be a value of the option,
+     * as core's Select type checks at checkout, and a Drop-down or Radio Buttons option names exactly one.
      *
      * @param Option $option
-     * @param string $valueIds
-     * @return bool
+     * @param string $valueIds comma-separated, as posted
+     * @return string|null the ids comma-separated
      */
-    private function holdsEveryValue(Option $option, string $valueIds): bool
+    private function valueIdsTheOptionHolds(Option $option, string $valueIds): ?string
     {
-        foreach (explode(',', $valueIds) as $valueId) {
-            if ($option->getValueById(trim($valueId)) === null) {
-                return false;
+        $distinct = array_values(array_unique(array_map('trim', explode(',', $valueIds))));
+        if (count($distinct) > 1 && in_array($option->getType(), self::SINGLE_SELECTION_TYPES, true)) {
+            return null;
+        }
+        foreach ($distinct as $valueId) {
+            if ($valueId === '' || $option->getValueById($valueId) === null) {
+                return null;
             }
         }
-        return true;
+        return implode(',', $distinct);
     }
 
     /**
