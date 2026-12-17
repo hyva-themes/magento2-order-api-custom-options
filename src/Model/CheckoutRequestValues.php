@@ -9,7 +9,7 @@ declare(strict_types=1);
 
 namespace Hyva\OrderApiCustomOptions\Model;
 
-use DateTime;
+use DateTimeImmutable;
 use Magento\Catalog\Api\Data\ProductCustomOptionInterface;
 use Magento\Catalog\Model\Product;
 use Magento\Catalog\Model\Product\Option;
@@ -33,7 +33,10 @@ use Magento\Catalog\Model\Product\Option\Type\DefaultType;
  */
 class CheckoutRequestValues
 {
-    private const STORED_FORMAT = 'Y-m-d H:i:s';
+    /**
+     * How Magento stores a date or time option's value after the checkout.
+     */
+    public const STORED_FORMAT = 'Y-m-d H:i:s';
 
     /**
      * Gives the value as the checkout's buy request keeps it.
@@ -59,6 +62,21 @@ class CheckoutRequestValues
     }
 
     /**
+     * Gives the date a stored date or time value names, or null when the value is no stored date.
+     *
+     * PHP's parser reads 2026-02-31 as 3 March and 24:00 as the next day. A value is a stored date only when it
+     * reads back exactly as posted, so a date that names no day of the calendar is never written as another one.
+     *
+     * @param string $value
+     * @return DateTimeImmutable|null
+     */
+    public function storedDate(string $value): ?DateTimeImmutable
+    {
+        $date = DateTimeImmutable::createFromFormat('!' . self::STORED_FORMAT, $value);
+        return $date !== false && $date->format(self::STORED_FORMAT) === $value ? $date : null;
+    }
+
+    /**
      * Gives a date or time as the storefront's drop-downs post it, with the stored value beside it.
      *
      * @param Option $option
@@ -68,8 +86,8 @@ class CheckoutRequestValues
      */
     private function dateForm(Option $option, DefaultType $type, string $value): string|array
     {
-        $date = DateTime::createFromFormat(self::STORED_FORMAT, $value);
-        if ($date === false || (bool) $type->getConfigData('use_calendar')) {
+        $date = $this->storedDate($value);
+        if ($date === null || (bool) $type->getConfigData('use_calendar')) {
             return $value;
         }
         $form = [];

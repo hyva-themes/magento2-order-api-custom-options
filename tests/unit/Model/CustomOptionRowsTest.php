@@ -303,7 +303,7 @@ class CustomOptionRowsTest extends TestCase
     #[Test]
     public function whatCoreThrowsLeavesTheRowAsPostedIsLoggedAndTheNextRowIsStillCompleted(): void
     {
-        $failing = $this->posted(42, 'voucher', ['8' => 'not a date']);
+        $failing = $this->posted(42, 'voucher', ['8' => '2026-12-24 00:00:00']);
         $before = $failing->getData();
         $next = $this->posted(40, 'cushion', ['5' => 'LBH', '6' => '12']);
         $this->owner = function (int $productId): OptionOwner {

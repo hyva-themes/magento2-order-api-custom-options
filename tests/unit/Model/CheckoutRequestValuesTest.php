@@ -132,6 +132,56 @@ class CheckoutRequestValuesTest extends TestCase
     }
 
     /**
+     * Values PHP reads as some date though they are no date Magento stores.
+     *
+     * @return array
+     */
+    public static function noStoredDates(): array
+    {
+        return [
+            'the 31st of February' => ['2026-02-31 00:00:00'],
+            'the 29th of February of a common year' => ['2026-02-29 00:00:00'],
+            'a thirteenth month' => ['2026-13-01 00:00:00'],
+            'day zero' => ['2026-12-00 00:00:00'],
+            'hour 24' => ['2026-12-24 24:00:00'],
+            'minute 60' => ['2026-12-24 14:60:00'],
+            'second 60' => ['2026-12-24 14:30:60'],
+            'a month without its zero' => ['2026-1-05 00:00:00'],
+            'a year of five digits' => ['20260-12-24 00:00:00'],
+            'without seconds' => ['2026-12-24 14:30'],
+            'a space after it' => ['2026-12-24 14:30:00 '],
+        ];
+    }
+
+    /**
+     * A value that reads as a date only after PHP corrects it keeps its posted form.
+     *
+     * @param string $value
+     */
+    #[Test]
+    #[DataProvider('noStoredDates')]
+    public function aValueThatReadsAsADateOnlyAfterCorrectionKeepsItsPostedForm(string $value): void
+    {
+        $date = $this->date(['use_calendar' => '0', 'time_format' => '24h', 'date_fields_order' => 'm,d,y']);
+
+        self::assertSame($value, $this->shape('date_time', 'date', $date, $value));
+    }
+
+    /**
+     * The 29th of February of a leap year is a stored date.
+     */
+    #[Test]
+    public function theTwentyNinthOfFebruaryOfALeapYearIsAStoredDate(): void
+    {
+        $date = $this->date(['use_calendar' => '0', 'time_format' => '24h', 'date_fields_order' => 'm,d,y']);
+
+        self::assertSame(
+            ['month' => '2', 'day' => '29', 'year' => '2028', 'date_internal' => '2028-02-29 00:00:00'],
+            $this->shape('date', 'date', $date, '2028-02-29 00:00:00'),
+        );
+    }
+
+    /**
      * A text keeps its posted form, and core's type is not asked.
      */
     #[Test]

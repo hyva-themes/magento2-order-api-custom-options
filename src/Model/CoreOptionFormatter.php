@@ -16,6 +16,7 @@ use Magento\Catalog\Model\Product\Type;
 use Magento\Catalog\Model\Product\Type\AbstractType;
 use Magento\Catalog\Model\Product\Type\Simple;
 use Magento\Framework\DataObject;
+use Magento\Framework\Exception\LocalizedException;
 
 /**
  * Lets core's own custom option code produce a row's options list and sku, as the checkout does.
@@ -129,6 +130,7 @@ class CoreOptionFormatter
      * @param Product $product
      * @param array $requested
      * @return array|null null: a file option without a stored photo, or another option's value that is no text
+     * @throws LocalizedException a date or time that is no stored date; the row is left as posted
      */
     private function optionsTheCatalogHolds(Product $product, array $requested): ?array
     {
@@ -148,6 +150,16 @@ class CoreOptionFormatter
             }
             if (!is_scalar($value)) {
                 return null;
+            }
+            if ($option->getGroupByType() === ProductCustomOptionInterface::OPTION_GROUP_DATE
+                && $this->requestValues->storedDate((string) $value) === null
+            ) {
+                throw new LocalizedException(__(
+                    'The date or time "%1" of option %2 is no date Magento stores (%3).',
+                    (string) $value,
+                    (int) $optionId,
+                    CheckoutRequestValues::STORED_FORMAT,
+                ));
             }
             if ($option->getGroupByType() === ProductCustomOptionInterface::OPTION_GROUP_TEXT) {
                 $text = $this->preparedText($option, $product, (string) $value);

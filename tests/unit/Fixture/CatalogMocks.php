@@ -172,6 +172,9 @@ trait CatalogMocks
             static fn (Option $option, Product $product, string $value): string|array
                 => $shaped[(int) $option->getId()] ?? $value,
         );
+        $values->method('storedDate')->willReturnCallback(
+            static fn (string $value): ?\DateTimeImmutable => (new CheckoutRequestValues())->storedDate($value),
+        );
         return $values;
     }
 

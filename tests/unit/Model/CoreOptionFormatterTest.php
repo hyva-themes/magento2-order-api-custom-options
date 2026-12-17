@@ -237,6 +237,28 @@ class CoreOptionFormatterTest extends TestCase
     }
 
     /**
+     * A date PHP would correct into another day is refused, so the row is left as posted, and core is not asked.
+     */
+    #[Test]
+    public function aDatePhpWouldCorrectIsRefusedAndCoreIsNotAsked(): void
+    {
+        $core = $this->coreType([self::entry(8, 'When', 'Mar 3, 2026', 'date'), self::entry(5, 'Name', 'Ann')]);
+        $product = $this->product(42, 'voucher', 'simple', [$this->option(5, 'text'), $this->option(8, 'date')], $core);
+
+        try {
+            $this->formatter()->format(
+                new OptionOwner($product, 'voucher'),
+                ['5' => 'Ann', '8' => '2026-02-31 00:00:00'],
+                1.0,
+            );
+            self::fail('a date that names no day is refused');
+        } catch (LocalizedException $refusal) {
+            self::assertStringContainsString('2026-02-31 00:00:00', $refusal->getMessage());
+        }
+        self::assertSame([], $this->typeCalls);
+    }
+
+    /**
      * A row with a file option is left as posted and core is not asked.
      */
     #[Test]
@@ -355,7 +377,7 @@ class CoreOptionFormatterTest extends TestCase
         $product = $this->product(42, 'voucher', 'simple', [$this->option(8, 'date')], $type);
 
         $this->expectExceptionMessage('not a date');
-        $this->formatter()->format(new OptionOwner($product, 'voucher'), ['8' => 'not a date'], 1.0);
+        $this->formatter()->format(new OptionOwner($product, 'voucher'), ['8' => '2026-12-24 00:00:00'], 1.0);
     }
 
     /**
