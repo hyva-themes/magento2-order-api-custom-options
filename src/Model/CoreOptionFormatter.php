@@ -164,6 +164,9 @@ class CoreOptionFormatter
             if (!is_scalar($value)) {
                 return null;
             }
+            if ($option->getGroupByType() === ProductCustomOptionInterface::OPTION_GROUP_DATE && $value === '') {
+                continue;
+            }
             if ($option->getGroupByType() === ProductCustomOptionInterface::OPTION_GROUP_DATE
                 && $this->requestValues->storedDate((string) $value) === null
             ) {
@@ -205,7 +208,7 @@ class CoreOptionFormatter
      * @param Product $product
      * @param string $value as posted
      * @return string|null
-     * @throws \Magento\Framework\Exception\LocalizedException a text longer than the option's limit; the row is
+     * @throws LocalizedException a text longer than the option's limit; the row is
      *     left as posted, as the checkout refuses the line
      */
     private function preparedText(Option $option, Product $product, string $value): ?string

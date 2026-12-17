@@ -335,6 +335,19 @@ class CoreOptionFormatterTest extends TestCase
     }
 
     /**
+     * An empty date is left out, as core leaves out an empty value.
+     */
+    #[Test]
+    public function anEmptyDateIsLeftOut(): void
+    {
+        $core = $this->coreType([self::entry(5, 'Name', 'Ann')]);
+        $product = $this->product(42, 'voucher', 'simple', [$this->option(5, 'text'), $this->option(8, 'date')], $core);
+
+        self::assertNotNull($this->formatter()->format(new OptionOwner($product, 'voucher'), ['5' => 'Ann', '8' => ''], 1.0));
+        self::assertSame([5 => 'Ann'], $this->typeCalls[0][1]['options']);
+    }
+
+    /**
      * A row with a file option is left as posted and core is not asked.
      */
     #[Test]
