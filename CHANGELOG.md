@@ -4,7 +4,7 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/).
 
 ---
 
-## 0.1.0 (2026-12-15)
+## 0.1.0 (2026-12-17)
 
 ### Added
 * `POST /V1/orders` and `PUT /V1/orders/create` store a line's custom options as the checkout does. A new row posted with `product_option.extension_attributes.custom_options` gets the options list (`product_options.options`) and the sku with the options' parts that Magento's own option code makes of the choices, in the order's store view.
