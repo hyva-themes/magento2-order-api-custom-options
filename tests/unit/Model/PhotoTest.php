@@ -25,11 +25,14 @@ use Magento\Catalog\Model\Product\Option\Type\Factory as OptionTypeFactory;
 use Magento\Catalog\Model\Product\Option\Type\File;
 use Magento\Catalog\Model\Webapi\Product\Option\Type\File\Processor;
 use Magento\Framework\Api\Data\ImageContentInterface;
+use Magento\Framework\Api\ImageContent;
 use Magento\Framework\App\RequestInterface;
 use Magento\Framework\App\ResponseInterface;
 use Magento\Framework\Controller\Result\Forward;
 use Magento\Framework\Controller\Result\ForwardFactory;
 use Magento\Framework\File\Mime;
+use Magento\Framework\File\Uploader;
+use Magento\Framework\Math\Random;
 use Magento\Framework\Filesystem;
 use Magento\Framework\Filesystem\Directory\ReadInterface;
 use Magento\Framework\Filesystem\Io\File as IoFile;
@@ -64,10 +67,7 @@ class PhotoTest extends TestCase
             'size' => 122, 'width' => 40, 'height' => 30, 'secret_key' => 'd83f5bc5ef5207a50ed3',
         ]);
 
-        $facts = (new PostedPhoto(
-            $processor,
-            new PostedCustomOptions(),
-        ))->store($this->createMock(ImageContentInterface::class));
+        $facts = $this->postedPhoto($processor)->store($this->image('art.png'));
 
         self::assertSame(
             ['type', 'title', 'quote_path', 'order_path', 'fullpath', 'size', 'width', 'height', 'secret_key'],
@@ -75,6 +75,124 @@ class PhotoTest extends TestCase
         );
         self::assertSame('custom_options/order/a/r/art.png', $facts['order_path']);
         self::assertSame('custom_options/quote/a/r/art.png', $facts['quote_path']);
+    }
+
+    /**
+     * Two photos posted under the same name, the first's quote copy gone, get order files of their own.
+     */
+    #[Test]
+    public function twoPhotosOfTheSameNameGetOrderFilesOfTheirOwn(): void
+    {
+        $orderFiles = [];
+        $posted = $this->postedPhoto($this->coresProcessor(), $orderFiles);
+
+        $first = $posted->store($this->image('artwork.png'));
+        $orderFiles[] = $first['order_path'];
+        $second = $posted->store($this->image('artwork.png'));
+
+        self::assertNotSame($first['order_path'], $second['order_path']);
+        self::assertNotSame($first['quote_path'], $second['quote_path']);
+        foreach ([$first, $second] as $facts) {
+            self::assertSame('artwork.png', $facts['title'], 'the name the photo was posted with');
+            self::assertSame(
+                str_replace('custom_options/quote/', 'custom_options/order/', $facts['quote_path']),
+                $facts['order_path'],
+                'the order path mirrors the quote path, as core\'s copy requires',
+            );
+            self::assertMatchesRegularExpression('#^custom_options/order/[a-z0-9]/[a-z0-9]/[a-z0-9]{32}\.png$#', $facts['order_path']);
+        }
+    }
+
+    /**
+     * The posted image keeps the name it was posted with.
+     */
+    #[Test]
+    public function thePostedImageKeepsTheNameItWasPostedWith(): void
+    {
+        $image = $this->image('artwork.png');
+
+        $this->postedPhoto($this->coresProcessor())->store($image);
+
+        self::assertSame('artwork.png', $image->getName());
+    }
+
+    /**
+     * An order path another file already holds is never handed out.
+     */
+    #[Test]
+    public function anOrderPathAnotherFileHoldsIsNeverHandedOut(): void
+    {
+        $taken = [];
+        $processor = $this->createMock(Processor::class);
+        $processor->method('processFileContent')->willReturnCallback(
+            static function () use (&$taken): array {
+                $taken[] = 'custom_options/order/a/r/art.png';
+                return ['type' => 'image/png', 'title' => 'x', 'fullpath' => '/m/custom_options/quote/a/r/art.png',
+                    'quote_path' => 'custom_options/quote/a/r/art.png',
+                    'order_path' => 'custom_options/order/a/r/art.png',
+                    'size' => 1, 'width' => 1, 'height' => 1, 'secret_key' => 'd83f5bc5ef5207a50ed3'];
+            },
+        );
+        $posted = $this->postedPhoto($processor, $taken);
+
+        $this->expectException(\Magento\Framework\Exception\LocalizedException::class);
+        $posted->store($this->image('art.png'));
+    }
+
+    /**
+     * The posted photo, over a media folder whose order folder holds the given files.
+     *
+     * @param Processor $processor
+     * @param string[] $orderFiles read when asked, so a test can add to it
+     * @return PostedPhoto
+     */
+    private function postedPhoto(Processor $processor, array &$orderFiles = []): PostedPhoto
+    {
+        $media = $this->createMock(ReadInterface::class);
+        $media->method('isExist')->willReturnCallback(
+            static function (?string $path) use (&$orderFiles): bool {
+                return in_array($path, $orderFiles, true);
+            },
+        );
+        $filesystem = $this->createMock(Filesystem::class);
+        $filesystem->method('getDirectoryRead')->willReturn($media);
+        return new PostedPhoto($processor, new PostedCustomOptions(), $filesystem, new Random());
+    }
+
+    /**
+     * Core's processor as it stores an image: under the quote folder, by the image's name, with the order path
+     * mirroring it as Magento 2.4.9 gives it. The quote folder holds nothing, as after a cleanup.
+     *
+     * @return Processor
+     */
+    private function coresProcessor(): Processor
+    {
+        $processor = $this->createMock(Processor::class);
+        $processor->method('processFileContent')->willReturnCallback(
+            static function (ImageContentInterface $image): array {
+                $name = Uploader::getCorrectFileName((string) $image->getName());
+                $relative = Uploader::getDispersionPath($name) . '/' . $name;
+                return [
+                    'type' => $image->getType(), 'title' => $image->getName(),
+                    'fullpath' => '/media/custom_options/quote' . $relative,
+                    'quote_path' => 'custom_options/quote' . $relative,
+                    'order_path' => 'custom_options/order' . $relative,
+                    'size' => 122, 'width' => 40, 'height' => 30, 'secret_key' => 'd83f5bc5ef5207a50ed3',
+                ];
+            },
+        );
+        return $processor;
+    }
+
+    /**
+     * A posted image.
+     *
+     * @param string $name
+     * @return ImageContentInterface
+     */
+    private function image(string $name): ImageContentInterface
+    {
+        return new ImageContent(['name' => $name, 'type' => 'image/png', 'base64_encoded_data' => 'cG5n']);
     }
 
     /**
