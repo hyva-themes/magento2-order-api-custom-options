@@ -39,6 +39,16 @@ class CheckoutRequestValues
     public const STORED_FORMAT = 'Y-m-d H:i:s';
 
     /**
+     * The order of the date drop-downs where the store view sets none, as core's Date type reads it.
+     */
+    private const DEFAULT_DATE_FIELDS_ORDER = 'm,d,y';
+
+    /**
+     * The value of catalog/custom_options/time_format for a 24-hour clock.
+     */
+    private const TWENTY_FOUR_HOUR_FORMAT = '24h';
+
+    /**
      * Gives the value as the checkout's buy request keeps it.
      *
      * @param Option $option an option of the product
@@ -88,16 +98,16 @@ class CheckoutRequestValues
         $optionType = $option->getType();
         if ($optionType !== ProductCustomOptionInterface::OPTION_TYPE_TIME) {
             $fields = ['m' => ['month', 'n'], 'd' => ['day', 'j'], 'y' => ['year', 'Y']];
-            $order = explode(',', (string) ($type->getConfigData('date_fields_order') ?: 'm,d,y'));
-            foreach ($order as $letter) {
-                if (isset($fields[trim($letter)])) {
-                    [$field, $format] = $fields[trim($letter)];
+            $order = (string) ($type->getConfigData('date_fields_order') ?: self::DEFAULT_DATE_FIELDS_ORDER);
+            foreach (array_map('trim', explode(',', $order)) as $letter) {
+                if (isset($fields[$letter])) {
+                    [$field, $format] = $fields[$letter];
                     $form[$field] = $date->format($format);
                 }
             }
         }
         if ($optionType !== ProductCustomOptionInterface::OPTION_TYPE_DATE) {
-            $twentyFourHours = $type->getConfigData('time_format') === '24h';
+            $twentyFourHours = $type->getConfigData('time_format') === self::TWENTY_FOUR_HOUR_FORMAT;
             $form['hour'] = $date->format($twentyFourHours ? 'G' : 'g');
             $form['minute'] = (string) (int) $date->format('i');
             if (!$twentyFourHours) {

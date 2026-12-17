@@ -142,49 +142,45 @@ class CoreOptionFormatter
     {
         $held = $this->catalogOptions->byId($product);
         $chosen = [];
-        foreach ($requested as $optionId => $value) {
-            $option = $held[(int) $optionId] ?? null;
+        foreach ($requested as $requestedId => $value) {
+            $optionId = (int) $requestedId;
+            $option = $held[$optionId] ?? null;
             if ($option === null) {
                 continue;
             }
-            if ($option->getGroupByType() === ProductCustomOptionInterface::OPTION_GROUP_FILE) {
+            $group = $option->getGroupByType();
+            if ($group === ProductCustomOptionInterface::OPTION_GROUP_FILE) {
                 if (!is_array($value)) {
                     return null;
                 }
-                $chosen[(int) $optionId] = $value;
+                $chosen[$optionId] = $value;
                 continue;
             }
             if (!is_scalar($value)) {
                 return null;
             }
-            if ($option->getGroupByType() === ProductCustomOptionInterface::OPTION_GROUP_DATE && $value === '') {
-                continue;
-            }
-            if ($option->getGroupByType() === ProductCustomOptionInterface::OPTION_GROUP_DATE
-                && $this->requestValues->storedDate((string) $value) === null
-            ) {
-                throw new LocalizedException(__(
-                    'The date or time "%1" of option %2 is no date Magento stores (%3).',
-                    (string) $value,
-                    (int) $optionId,
-                    CheckoutRequestValues::STORED_FORMAT,
-                ));
-            }
-            if ($option->getGroupByType() === ProductCustomOptionInterface::OPTION_GROUP_TEXT) {
-                $text = $this->preparedText($option, $product, (string) $value);
-                if ($text !== null) {
-                    $chosen[(int) $optionId] = $text;
+            $value = (string) $value;
+            if ($group === ProductCustomOptionInterface::OPTION_GROUP_DATE) {
+                if ($value === '') {
+                    continue;
                 }
-                continue;
-            }
-            if ($option->getGroupByType() === ProductCustomOptionInterface::OPTION_GROUP_SELECT) {
-                $valueIds = $this->valueIdsTheOptionHolds($option, (string) $value);
-                if ($valueIds !== null) {
-                    $chosen[(int) $optionId] = $valueIds;
+                if ($this->requestValues->storedDate($value) === null) {
+                    throw new LocalizedException(__(
+                        'The date or time "%1" of option %2 is no date Magento stores (%3).',
+                        $value,
+                        $optionId,
+                        CheckoutRequestValues::STORED_FORMAT,
+                    ));
                 }
-                continue;
             }
-            $chosen[(int) $optionId] = (string) $value;
+            $prepared = match ($group) {
+                ProductCustomOptionInterface::OPTION_GROUP_TEXT => $this->preparedText($option, $product, $value),
+                ProductCustomOptionInterface::OPTION_GROUP_SELECT => $this->valueIdsTheOptionHolds($option, $value),
+                default => $value,
+            };
+            if ($prepared !== null) {
+                $chosen[$optionId] = $prepared;
+            }
         }
         return $chosen;
     }
