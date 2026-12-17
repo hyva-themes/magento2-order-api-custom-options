@@ -75,14 +75,23 @@ class PhotoDownload
     /**
      * Says whether a path is a file in the order folder, with no way out of it.
      *
+     * Every step after the folder has to name a folder or a file: no "..", no "." and no empty step. Two dots
+     * inside a name, as in artwork..final.png, lead nowhere else and are allowed.
+     *
      * @param string $path
      * @return bool
      */
     private function isOrderFile(string $path): bool
     {
-        return str_starts_with($path, PostedPhoto::ORDER_FOLDER . '/')
-            && !str_contains($path, '..')
-            && !str_contains($path, '\\')
-            && !str_contains($path, "\0");
+        $folder = PostedPhoto::ORDER_FOLDER . '/';
+        if (!str_starts_with($path, $folder) || str_contains($path, '\\') || str_contains($path, "\0")) {
+            return false;
+        }
+        foreach (explode('/', substr($path, strlen($folder))) as $step) {
+            if ($step === '' || $step === '.' || $step === '..') {
+                return false;
+            }
+        }
+        return true;
     }
 }

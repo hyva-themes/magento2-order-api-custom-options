@@ -43,6 +43,7 @@ use Magento\Framework\UrlInterface;
 use Magento\Sales\Controller\Download\DownloadCustomOption;
 use Magento\Sales\Model\Download;
 use Magento\Sales\Model\Order\Item;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -335,6 +336,54 @@ class PhotoTest extends TestCase
         self::assertNull($photos->response($this->encoded('custom_options/order/../../app/etc/env.php'), $this->key()));
         self::assertNull($photos->response($this->encoded('custom_options/order/a/r/none.png'), $this->key()));
         self::assertNull($photos->response('%%%', $this->key()));
+    }
+
+    /**
+     * A name with two dots inside it is a name like any other.
+     */
+    #[Test]
+    public function aNameWithTwoDotsInsideItIsServed(): void
+    {
+        $path = 'custom_options/order/a/r/artwork..final.png';
+        $response = $this->createMock(ResponseInterface::class);
+        $download = $this->createMock(Download::class);
+        $download->method('createResponse')->willReturn($response);
+
+        self::assertSame($response, $this->download($download, [$path])->response($this->encoded($path), $this->key()));
+    }
+
+    /**
+     * Paths with a step out of the order folder, or a step that names no folder.
+     *
+     * @return array
+     */
+    public static function waysOut(): array
+    {
+        return [
+            'parent' => ['custom_options/order/../../app/etc/env.php'],
+            'parent at the end' => ['custom_options/order/a/..'],
+            'parent alone' => ['custom_options/order/..'],
+            'current' => ['custom_options/order/./a/r/art.png'],
+            'empty step' => ['custom_options/order//a/r/art.png'],
+            'the folder itself' => ['custom_options/order/'],
+            'backslash' => ['custom_options/order/a\\..\\..\\env.php'],
+            'nul' => ["custom_options/order/a/r/art.png\0.php"],
+        ];
+    }
+
+    /**
+     * A path with a step out of the order folder is refused, even when a file is there.
+     *
+     * @param string $path
+     */
+    #[Test]
+    #[DataProvider('waysOut')]
+    public function aPathWithAStepOutOfTheOrderFolderIsRefused(string $path): void
+    {
+        $download = $this->createMock(Download::class);
+        $download->expects(self::never())->method('createResponse');
+
+        self::assertNull($this->download($download, [$path])->response($this->encoded($path), $this->key()));
     }
 
     /**
