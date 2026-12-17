@@ -30,11 +30,7 @@ class PhotoDownload
     /**
      * Takes the media folder, core's download and its MIME reader.
      *
-     * @param Filesystem $filesystem
-     * @param Download $download
-     * @param Mime $mime
      * @param DecoderInterface $urlDecoder core's decoder of what PhotoEntry's link encoded
-     * @param IoFile $ioFile
      */
     public function __construct(
         private readonly Filesystem $filesystem,
@@ -50,7 +46,6 @@ class PhotoDownload
      *
      * @param string $encodedPath the link's order_file parameter, encoded by core's URL encoder
      * @param string $key the link's key parameter
-     * @return ResponseInterface|null
      */
     public function response(string $encodedPath, string $key): ?ResponseInterface
     {
@@ -77,9 +72,6 @@ class PhotoDownload
      *
      * Every step after the folder has to name a folder or a file: no "..", no "." and no empty step. Two dots
      * inside a name, as in artwork..final.png, lead nowhere else and are allowed.
-     *
-     * @param string $path
-     * @return bool
      */
     private function isOrderFile(string $path): bool
     {

@@ -11,7 +11,7 @@ namespace Hyva\OrderApiCustomOptions\Test\Unit\Plugin;
 
 use Hyva\OrderApiCustomOptions\Model\StoredItemOptions;
 use Hyva\OrderApiCustomOptions\Plugin\RestoreStoredItemOptionsPlugin;
-use Hyva\OrderApiCustomOptions\Test\Unit\Fixture\OrderRows;
+use Hyva\OrderApiCustomOptions\Test\Unit\Fixture\CustomOptionsTestCase;
 use Magento\Framework\DB\Adapter\AdapterInterface;
 use Magento\Framework\DB\Select;
 use Magento\Framework\Module\Manager as ModuleManager;
@@ -22,17 +22,14 @@ use Magento\Sales\Model\ResourceModel\Order\Item as OrderItemResource;
 use Magento\Sales\Model\ResourceModel\Order\Relation;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\MockObject\MockObject;
-use PHPUnit\Framework\TestCase;
 
 /**
  * An order read with GET /V1/orders/{id} and posted back with its item ids, on a Magento without core's own fix:
  * every row the database holds gets back the product options it is stored with, its options list included. Done
  * once: not where core does it, and not where the bundles package does it.
  */
-class RestoreStoredItemOptionsPluginTest extends TestCase
+class RestoreStoredItemOptionsPluginTest extends CustomOptionsTestCase
 {
-    use OrderRows;
-
     private const ABSENT = 'Hyva\OrderApiCustomOptions\Test\Unit\Plugin\NoSuchClass';
 
     private const STORED = [

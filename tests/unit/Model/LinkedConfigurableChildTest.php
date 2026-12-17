@@ -10,19 +10,16 @@ declare(strict_types=1);
 namespace Hyva\OrderApiCustomOptions\Test\Unit\Model;
 
 use Hyva\OrderApiCustomOptions\Model\LinkedConfigurableChild;
-use Hyva\OrderApiCustomOptions\Test\Unit\Fixture\OrderRows;
+use Hyva\OrderApiCustomOptions\Test\Unit\Fixture\CustomOptionsTestCase;
 use Magento\Sales\Api\Data\OrderItemInterface;
 use PHPUnit\Framework\Attributes\Test;
-use PHPUnit\Framework\TestCase;
 
 /**
  * The sku a configurable row's options are appended to, where the row is linked to its child as at checkout: the
  * child's, as core's configurable type passes it on.
  */
-class LinkedConfigurableChildTest extends TestCase
+class LinkedConfigurableChildTest extends CustomOptionsTestCase
 {
-    use OrderRows;
-
     /**
      * A configurable row linked to its child gives the child's sku core wrote on it.
      */

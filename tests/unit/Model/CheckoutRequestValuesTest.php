@@ -15,6 +15,10 @@ use Magento\Catalog\Model\Product\Option;
 use Magento\Catalog\Model\Product\Option\Type\Date;
 use Magento\Catalog\Model\Product\Option\Type\DefaultType;
 use Magento\Catalog\Model\Product\Option\Type\Select;
+use Magento\Checkout\Model\Session as CheckoutSession;
+use Magento\Framework\App\Config\ScopeConfigInterface;
+use Magento\Framework\Escaper;
+use Magento\Framework\Stdlib\StringUtils;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -51,10 +55,12 @@ class CheckoutRequestValuesTest extends TestCase
     #[DataProvider('listOptions')]
     public function aListOptionIsShapedByCoresSelectType(string $type, string $value, string|array $expected): void
     {
-        $select = $this->getMockBuilder(Select::class)->disableOriginalConstructor()->onlyMethods([])->getMock();
-        // What core's constructor sets when di.xml gives no list.
-        (new \ReflectionProperty(Select::class, 'singleSelectionTypes'))
-            ->setValue($select, ['drop_down' => 'drop_down', 'radio' => 'radio']);
+        $select = new Select(
+            $this->createMock(CheckoutSession::class),
+            $this->createMock(ScopeConfigInterface::class),
+            new StringUtils(),
+            $this->createMock(Escaper::class),
+        );
 
         self::assertSame($expected, $this->shape($type, 'select', $select, $value));
     }

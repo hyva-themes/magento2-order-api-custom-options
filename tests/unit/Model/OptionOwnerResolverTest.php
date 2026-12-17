@@ -9,22 +9,19 @@ declare(strict_types=1);
 
 namespace Hyva\OrderApiCustomOptions\Test\Unit\Model;
 
+use Hyva\OrderApiCustomOptions\Test\Unit\Fixture\CustomOptionsTestCase;
 use Hyva\OrderApiCustomOptions\Model\CatalogCustomOptions;
 use Hyva\OrderApiCustomOptions\Model\FreshCatalogProduct;
 use Hyva\OrderApiCustomOptions\Model\OptionOwnerResolver;
-use Hyva\OrderApiCustomOptions\Test\Unit\Fixture\CatalogMocks;
 use Magento\Catalog\Model\Product;
 use Magento\ConfigurableProduct\Model\ResourceModel\Product\Type\Configurable as ConfigurableLinks;
 use PHPUnit\Framework\Attributes\Test;
-use PHPUnit\Framework\TestCase;
 
 /**
  * Whose options a row names: its own product's, or, for a configurable sold as one child row, its one parent's.
  */
-class OptionOwnerResolverTest extends TestCase
+class OptionOwnerResolverTest extends CustomOptionsTestCase
 {
-    use CatalogMocks;
-
     /** @var array<int, Product> the catalog by product id */
     private array $catalog = [];
 

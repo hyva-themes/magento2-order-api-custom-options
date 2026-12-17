@@ -10,20 +10,17 @@ declare(strict_types=1);
 namespace Hyva\OrderApiCustomOptions\Test\Unit\Model;
 
 use Hyva\OrderApiCustomOptions\Model\PostedCustomOptions;
-use Hyva\OrderApiCustomOptions\Test\Unit\Fixture\OrderRows;
+use Hyva\OrderApiCustomOptions\Test\Unit\Fixture\CustomOptionsTestCase;
 use Magento\Catalog\Api\Data\CustomOptionInterface;
 use Magento\Catalog\Api\Data\ProductOptionExtensionInterface;
 use Magento\Catalog\Api\Data\ProductOptionInterface;
 use PHPUnit\Framework\Attributes\Test;
-use PHPUnit\Framework\TestCase;
 
 /**
  * The options a client posted, read as Magento keeps them in the row's buy request.
  */
-class PostedCustomOptionsTest extends TestCase
+class PostedCustomOptionsTest extends CustomOptionsTestCase
 {
-    use OrderRows;
-
     /**
      * They are read by option id as posted.
      */

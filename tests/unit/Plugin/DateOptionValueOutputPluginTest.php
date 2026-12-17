@@ -13,6 +13,7 @@ use Hyva\OrderApiCustomOptions\Plugin\DateOptionValueOutputPlugin;
 use Magento\Catalog\Api\Data\CustomOptionInterface;
 use Magento\Catalog\Model\CustomOptions\CustomOption;
 use Magento\Framework\Api\AttributeTypeResolverInterface;
+use Magento\Framework\App\ObjectManager;
 use Magento\Framework\Cache\FrontendInterface;
 use Magento\Framework\Reflection\CustomAttributesProcessor;
 use Magento\Framework\Reflection\DataObjectProcessor;
@@ -21,7 +22,9 @@ use Magento\Framework\Reflection\FieldNamer;
 use Magento\Framework\Reflection\MethodsMap;
 use Magento\Framework\Reflection\TypeCaster;
 use Magento\Framework\Reflection\TypeProcessor;
+use Magento\Framework\ObjectManagerInterface;
 use Magento\Framework\Serialize\Serializer\Json;
+use Magento\Framework\Serialize\SerializerInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -33,6 +36,13 @@ use PHPUnit\Framework\TestCase;
  */
 class DateOptionValueOutputPluginTest extends TestCase
 {
+    /**
+     * The object manager set before the case, if any.
+     *
+     * @var ObjectManagerInterface|null
+     */
+    private ?ObjectManagerInterface $objectManagerBefore = null;
+
     /**
      * Date and time values as the buy request keeps them, with the string they are read as.
      *
@@ -175,6 +185,31 @@ class DateOptionValueOutputPluginTest extends TestCase
     }
 
     /**
+     * Gives core's MethodsMap the serializer it asks Magento's object manager for.
+     */
+    protected function setUp(): void
+    {
+        try {
+            $this->objectManagerBefore = ObjectManager::getInstance();
+        } catch (\RuntimeException) {
+            $this->objectManagerBefore = null;
+        }
+        $objectManager = $this->createMock(ObjectManagerInterface::class);
+        $objectManager->method('get')->with(SerializerInterface::class)->willReturn(new Json());
+        ObjectManager::setInstance($objectManager);
+    }
+
+    /**
+     * Puts back the object manager there was.
+     */
+    protected function tearDown(): void
+    {
+        if ($this->objectManagerBefore !== null) {
+            ObjectManager::setInstance($this->objectManagerBefore);
+        }
+    }
+
+    /**
      * Core's own output processor, reading the interface by reflection as the Web API does.
      *
      * @return DataObjectProcessor
@@ -189,8 +224,6 @@ class DateOptionValueOutputPluginTest extends TestCase
             $this->createMock(AttributeTypeResolverInterface::class),
             new FieldNamer(),
         );
-        $serializer = new \ReflectionProperty(MethodsMap::class, 'serializer');
-        $serializer->setValue($methodsMap, new Json());
         return new DataObjectProcessor(
             $methodsMap,
             new TypeCaster(new Json()),

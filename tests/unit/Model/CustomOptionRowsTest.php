@@ -17,13 +17,11 @@ use Hyva\OrderApiCustomOptions\Model\OptionOwner;
 use Hyva\OrderApiCustomOptions\Model\OptionOwnerResolver;
 use Hyva\OrderApiCustomOptions\Model\PostedCustomOptions;
 use Hyva\OrderApiCustomOptions\Model\StorefrontEnvironment;
-use Hyva\OrderApiCustomOptions\Test\Unit\Fixture\CatalogMocks;
-use Hyva\OrderApiCustomOptions\Test\Unit\Fixture\OrderRows;
+use Hyva\OrderApiCustomOptions\Test\Unit\Fixture\CustomOptionsTestCase;
 use Magento\Catalog\Model\Product\Type\Simple;
 use Magento\Sales\Api\Data\OrderItemInterface;
 use Magento\Sales\Model\Order\Item;
 use PHPUnit\Framework\Attributes\Test;
-use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 use Hyva\OrderApiCustomOptions\Model\PhotoCopy;
 use Hyva\OrderApiCustomOptions\Model\PostedPhoto;
@@ -34,11 +32,8 @@ use Magento\Sales\Model\ResourceModel\Order as OrderResource;
  * A posted row with custom options gets the options list and the sku the checkout writes, or stays exactly as
  * posted: the order is never refused over its custom options.
  */
-class CustomOptionRowsTest extends TestCase
+class CustomOptionRowsTest extends CustomOptionsTestCase
 {
-    use CatalogMocks;
-    use OrderRows;
-
     private const LIST = [
         ['label' => 'Monogram', 'value' => 'LBH', 'print_value' => 'LBH', 'option_id' => '5',
             'option_type' => 'field', 'option_value' => 'LBH', 'custom_view' => false],

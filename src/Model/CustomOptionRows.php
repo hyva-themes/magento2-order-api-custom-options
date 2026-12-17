@@ -33,15 +33,6 @@ class CustomOptionRows
     /**
      * Takes the steps of the completion.
      *
-     * @param PostedCustomOptions $postedOptions
-     * @param OptionOwnerResolver $owners
-     * @param CoreOptionFormatter $formatter
-     * @param StorefrontEnvironment $storefront
-     * @param LoggerInterface $logger
-     * @param CatalogCustomOptions $catalogOptions
-     * @param LinkedConfigurableChild $linkedChild
-     * @param PostedPhoto $postedPhoto
-     * @param PhotoCopy $photoCopy
      * @param OrderResource $orderResource the order's table, whose save commits the row
      */
     public function __construct(
@@ -60,9 +51,6 @@ class CustomOptionRows
 
     /**
      * Completes every row of the order that needs it.
-     *
-     * @param OrderInterface $order
-     * @return void
      */
     public function complete(OrderInterface $order): void
     {
@@ -98,7 +86,6 @@ class CustomOptionRows
      * and no options list yet. A row that has its list already, from the checkout or an earlier run on the same
      * object, is not written again.
      *
-     * @param Item $item
      * @return array the posted options; empty when the row is left alone
      */
     private function optionsToFormat(Item $item): array
@@ -116,9 +103,6 @@ class CustomOptionRows
     /**
      * Gives what core makes of the row's options, in the order's store view.
      *
-     * @param Item $item
-     * @param int $storeId
-     * @param array $requested
      * @param array $photos filled with option id => the facts of each photo stored, also when the row is left
      * @return FormattedOptions|null null: the row stays as posted
      */
@@ -186,10 +170,7 @@ class CustomOptionRows
      * Takes a posted image off every posted option that is no File option of the owner, so the save never stores
      * it.
      *
-     * @param Item $item
-     * @param array $requested
      * @param int[] $fileOptionIds the owner's File options
-     * @return void
      */
     private function dropFileInfoOfOtherOptions(Item $item, array $requested, array $fileOptionIds): void
     {
@@ -205,9 +186,6 @@ class CustomOptionRows
 
     /**
      * Gives the ids of the owner's File options.
-     *
-     * @param OptionOwner $owner
-     * @return int[]
      */
     private function fileOptionIdsOf(OptionOwner $owner): array
     {
@@ -227,10 +205,7 @@ class CustomOptionRows
      * order's save commits; a save that fails copies nothing. A copy that leaves the order folder without the file
      * is logged as an error with the order and both paths.
      *
-     * @param Item $item
-     * @param FormattedOptions $formatted
      * @param array $photos option id => facts
-     * @return void
      */
     private function write(Item $item, FormattedOptions $formatted, array $photos): void
     {

@@ -9,25 +9,22 @@ declare(strict_types=1);
 
 namespace Hyva\OrderApiCustomOptions\Test\Unit\Model;
 
+use Hyva\OrderApiCustomOptions\Test\Unit\Fixture\CustomOptionsTestCase;
 use Hyva\OrderApiCustomOptions\Model\CatalogCustomOptions;
 use Hyva\OrderApiCustomOptions\Model\CoreOptionFormatter;
 use Hyva\OrderApiCustomOptions\Model\OptionOwner;
-use Hyva\OrderApiCustomOptions\Test\Unit\Fixture\CatalogMocks;
 use Magento\Catalog\Model\Product\Type\AbstractType;
 use Magento\Catalog\Model\Product\Type\Simple;
 use Magento\Framework\Exception\LocalizedException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
-use PHPUnit\Framework\TestCase;
 
 /**
  * The adapter: core's own option code makes the options list and the sku; the package only chooses what core
  * is given and takes the two results.
  */
-class CoreOptionFormatterTest extends TestCase
+class CoreOptionFormatterTest extends CustomOptionsTestCase
 {
-    use CatalogMocks;
-
     /**
      * Core is given the options in lite mode without the required check and its list and sku are taken.
      */

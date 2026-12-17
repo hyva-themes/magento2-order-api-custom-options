@@ -27,10 +27,6 @@ class PhotoCopy
 {
     /**
      * Takes core's option type factory and serializer, and the media folder.
-     *
-     * @param OptionTypeFactory $optionTypeFactory
-     * @param Json $json
-     * @param Filesystem $filesystem
      */
     public function __construct(
         private readonly OptionTypeFactory $optionTypeFactory,

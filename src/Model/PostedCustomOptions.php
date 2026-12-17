@@ -27,7 +27,6 @@ class PostedCustomOptions
      * The value is read as posted. Core's own reading of the value "file" with a file_info stores the file in
      * the media folder; this read has no side effects, as core's cart processor reads a value of no file option.
      *
-     * @param OrderItemInterface $item
      * @return array<int|string, mixed> empty when the row carries none
      */
     public function read(OrderItemInterface $item): array
@@ -50,10 +49,6 @@ class PostedCustomOptions
 
     /**
      * Gives the image posted for an option in core's file_info field, when the option was posted as "file".
-     *
-     * @param OrderItemInterface $item
-     * @param int $optionId
-     * @return ImageContentInterface|null
      */
     public function fileInfo(OrderItemInterface $item, int $optionId): ?ImageContentInterface
     {
@@ -78,9 +73,7 @@ class PostedCustomOptions
      * (ProductOptionProcessor::convertToBuyRequest), so the buy request gets the given shape. Only the CustomOption
      * models Magento's deserialization builds are changed; another implementation keeps its value.
      *
-     * @param OrderItemInterface $item
      * @param array $values option id => value
-     * @return void
      */
     public function replaceValues(OrderItemInterface $item, array $values): void
     {
@@ -105,10 +98,6 @@ class PostedCustomOptions
      * the row is saved, whatever the catalog's option is, and puts its facts in the buy request. Without the
      * image the option keeps the value it was posted with. Only extension attributes of Magento's generated
      * kind are changed; another implementation keeps its image.
-     *
-     * @param OrderItemInterface $item
-     * @param int[] $optionIds
-     * @return int[]
      */
     public function dropFileInfo(OrderItemInterface $item, array $optionIds): array
     {

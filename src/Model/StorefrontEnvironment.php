@@ -38,8 +38,6 @@ class StorefrontEnvironment
      * The environment is put back also when starting it throws: core records the environment it found before
      * it changes the store, the design and the locale, and starts no other emulation until it is stopped.
      *
-     * @param int $storeId
-     * @param callable $work
      * @return mixed what the work returns
      */
     public function run(int $storeId, callable $work): mixed

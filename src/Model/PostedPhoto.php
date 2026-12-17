@@ -17,6 +17,7 @@ use Magento\Framework\Exception\LocalizedException;
 use Magento\Framework\Filesystem;
 use Magento\Framework\Math\Random;
 use Magento\MediaStorage\Model\File\Validator\NotProtectedExtension;
+use Magento\Sales\Api\Data\OrderItemInterface;
 
 /**
  * Stores a photo a client posted for a file option, with core's own Web API file processor.
@@ -72,10 +73,7 @@ class PostedPhoto
     /**
      * Takes core's processor and the posted options.
      *
-     * @param Processor $processor
-     * @param PostedCustomOptions $postedOptions
      * @param Filesystem $filesystem the media folder, to see which order paths are taken
-     * @param Random $random
      * @param NotProtectedExtension $protectedExtensions the store's protected extensions, as the checkout's upload
      *     checks them
      */
@@ -90,12 +88,8 @@ class PostedPhoto
 
     /**
      * Gives the posted image of a file option, when the option was posted as core's "file" with a file_info.
-     *
-     * @param \Magento\Sales\Api\Data\OrderItemInterface $item
-     * @param int $optionId
-     * @return ImageContentInterface|null
      */
-    public function postedImage(\Magento\Sales\Api\Data\OrderItemInterface $item, int $optionId): ?ImageContentInterface
+    public function postedImage(OrderItemInterface $item, int $optionId): ?ImageContentInterface
     {
         return $this->postedOptions->fileInfo($item, $optionId);
     }
@@ -103,7 +97,6 @@ class PostedPhoto
     /**
      * Stores the image under media/custom_options/quote, under a random name, and gives its facts.
      *
-     * @param ImageContentInterface $image
      * @return array type, title, quote_path, order_path, fullpath, size, width, height, secret_key
      * @throws LocalizedException when the order path core gives is taken by another file; nothing is copied then
      */
@@ -137,7 +130,6 @@ class PostedPhoto
      * Says why the checkout's upload would refuse the posted name for the File option, or null when it would not.
      *
      * @param Option $option the File option
-     * @param ImageContentInterface $image
      * @return string|null PROTECTED_EXTENSION or EXTENSION_NOT_ALLOWED
      */
     public function nameRefusal(Option $option, ImageContentInterface $image): ?string
@@ -157,8 +149,6 @@ class PostedPhoto
 
     /**
      * Gives a random name without an extension.
-     *
-     * @return string
      */
     private function storageName(): string
     {
@@ -167,9 +157,6 @@ class PostedPhoto
 
     /**
      * Says whether a path of the media folder holds a file.
-     *
-     * @param string $path
-     * @return bool
      */
     private function isTaken(string $path): bool
     {

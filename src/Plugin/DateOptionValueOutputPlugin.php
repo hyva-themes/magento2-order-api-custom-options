@@ -28,11 +28,8 @@ class DateOptionValueOutputPlugin
     /**
      * Writes date_internal as the option_value of a custom option holding a date or time.
      *
-     * @param DataObjectProcessor $subject
      * @param array $result the output core built
      * @param mixed $dataObject the object the output was built from
-     * @param mixed $dataObjectType
-     * @return array
      * @SuppressWarnings(PHPMD.UnusedFormalParameter)
      */
     public function afterBuildOutputDataArray(

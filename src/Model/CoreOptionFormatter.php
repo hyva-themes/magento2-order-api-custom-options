@@ -49,10 +49,7 @@ class CoreOptionFormatter
     /**
      * Takes the catalog reader and core's Simple type.
      *
-     * @param CatalogCustomOptions $catalogOptions
      * @param Simple $simpleType the option code for every type other than simple and virtual
-     * @param CheckoutRequestValues $requestValues
-     * @param PhotoEntry $photoEntry
      */
     public function __construct(
         private readonly CatalogCustomOptions $catalogOptions,
@@ -65,7 +62,6 @@ class CoreOptionFormatter
     /**
      * Gives the options list and the sku core makes of the options a row names.
      *
-     * @param OptionOwner $owner
      * @param array $requested option id => value, as Magento keeps them in the row's buy request; a file option's
      *     value is the stored photo's facts (PostedPhoto::store)
      * @param float $quantity the row's ordered quantity, as the cart preparation is given one
@@ -111,7 +107,6 @@ class CoreOptionFormatter
      *
      * A text stays as posted, as the checkout keeps the form's input in the buy request.
      *
-     * @param Product $product
      * @param array $chosen option id => value, of the options formatted, as core was given them
      * @param array $requested option id => value, as posted
      * @return array option id => the value as the checkout keeps it
@@ -140,8 +135,6 @@ class CoreOptionFormatter
      * Leaves out an option id the product does not hold, and a list option naming a value it does not hold.
      * They stay in the row's buy request.
      *
-     * @param Product $product
-     * @param array $requested
      * @return array|null null: a file option without a stored photo, or another option's value that is no text
      * @throws LocalizedException a date or time that is no stored date; the row is left as posted
      */
@@ -205,9 +198,7 @@ class CoreOptionFormatter
      * option is required.
      *
      * @param Option $option a Field or Area option
-     * @param Product $product
      * @param string $value as posted
-     * @return string|null
      * @throws LocalizedException a text longer than the option's limit; the row is
      *     left as posted, as the checkout refuses the line
      */
@@ -228,10 +219,7 @@ class CoreOptionFormatter
      * A photo core's file type did not take (an extension the option doesn't allow, a size over its limit, a file
      * that isn't there) is left out of core's list; the row is then left as posted, never written without it.
      *
-     * @param Product $product
-     * @param array $chosen
      * @param array $options the list core made
-     * @return array|null
      */
     private function withPhotoEntries(Product $product, array $chosen, array $options): ?array
     {
@@ -259,7 +247,6 @@ class CoreOptionFormatter
      * Each id is taken without spaces and once, in the posted order. Every id has to be a value of the option,
      * as core's Select type checks at checkout, and a Drop-down or Radio Buttons option names exactly one.
      *
-     * @param Option $option
      * @param string $valueIds comma-separated, as posted
      * @return string|null the ids comma-separated
      */
@@ -279,9 +266,6 @@ class CoreOptionFormatter
 
     /**
      * Gives the product type whose custom option code formats the product.
-     *
-     * @param Product $product
-     * @return AbstractType
      */
     private function optionCodeOf(Product $product): AbstractType
     {

@@ -44,7 +44,6 @@ class CheckoutRequestValues
      * @param Option $option an option of the product
      * @param Product $product the product the option belongs to
      * @param string $value the stored value: what the row's options list holds as option_value
-     * @return string|array
      */
     public function forBuyRequest(Option $option, Product $product, string $value): string|array
     {
@@ -66,9 +65,6 @@ class CheckoutRequestValues
      *
      * PHP's parser reads 2026-02-31 as 3 March and 24:00 as the next day. A value is a stored date only when it
      * reads back exactly as posted, so a date that names no day of the calendar is never written as another one.
-     *
-     * @param string $value
-     * @return DateTimeImmutable|null
      */
     public function storedDate(string $value): ?DateTimeImmutable
     {
@@ -79,9 +75,7 @@ class CheckoutRequestValues
     /**
      * Gives a date or time as the storefront's drop-downs post it, with the stored value beside it.
      *
-     * @param Option $option
      * @param DefaultType $type core's date option type, for the store view's settings
-     * @param string $value
      * @return string|array the value as posted where the store view uses a calendar or the value is no stored date
      */
     private function dateForm(Option $option, DefaultType $type, string $value): string|array
