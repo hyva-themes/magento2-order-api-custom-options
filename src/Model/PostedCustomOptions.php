@@ -99,7 +99,7 @@ class PostedCustomOptions
     }
 
     /**
-     * Takes the posted image off every option that is no File option of the product, and gives their ids.
+     * Takes the posted image off the given options, and gives the ids of those that carried one.
      *
      * Core's CustomOption::getOptionValue stores the image of any option posted as "file" with a file_info while
      * the row is saved, whatever the catalog's option is, and puts its facts in the buy request. Without the
@@ -107,16 +107,16 @@ class PostedCustomOptions
      * kind are changed; another implementation keeps its image.
      *
      * @param OrderItemInterface $item
-     * @param int[] $fileOptionIds the product's File options
-     * @return int[] the ids of the options whose image was taken off
+     * @param int[] $optionIds
+     * @return int[]
      */
-    public function dropFileInfoOfOtherOptions(OrderItemInterface $item, array $fileOptionIds): array
+    public function dropFileInfo(OrderItemInterface $item, array $optionIds): array
     {
         $posted = $item->getProductOption()?->getExtensionAttributes()?->getCustomOptions();
         $dropped = [];
         foreach (is_array($posted) ? $posted : [] as $customOption) {
             if (!$customOption instanceof CustomOptionInterface
-                || in_array((int) $customOption->getOptionId(), $fileOptionIds, true)
+                || !in_array((int) $customOption->getOptionId(), $optionIds, true)
             ) {
                 continue;
             }

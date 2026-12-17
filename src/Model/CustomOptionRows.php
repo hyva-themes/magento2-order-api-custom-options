@@ -137,8 +137,14 @@ class CustomOptionRows
                     if ($owner === null) {
                         return null;
                     }
-                    $this->dropFileInfoOfOtherOptions($item, $owner);
-                    $fileOptionIds = $this->fileOptionIds($owner, $requested);
+                    $ownerFileOptionIds = $this->fileOptionIdsOf($owner);
+                    $this->dropFileInfoOfOtherOptions($item, $requested, $ownerFileOptionIds);
+                    $fileOptionIds = array_values(
+                        array_filter(
+                            $ownerFileOptionIds,
+                            static fn (int $optionId): bool => array_key_exists($optionId, $requested),
+                        ),
+                    );
                     if (count($fileOptionIds) > 1) {
                         return null;
                     }
@@ -147,8 +153,22 @@ class CustomOptionRows
                         if ($image === null) {
                             return null;
                         }
+                        $option = $this->catalogOptions->byId($owner->product)[$optionId];
+                        $refusal = $this->postedPhoto->nameRefusal($option, $image);
+                        if ($refusal === PostedPhoto::PROTECTED_EXTENSION) {
+                            $this->postedOptions->dropFileInfo($item, [$optionId]);
+                            $this->logger->warning(
+                                'An image posted with a protected extension was not stored; the row is left as'
+                                . ' posted.',
+                                ['sku' => $item->getSku(), 'option_id' => $optionId, 'name' => $image->getName()],
+                            );
+                            return null;
+                        }
                         $photos[$optionId] = $this->postedPhoto->store($image);
                         $requested[$optionId] = $photos[$optionId];
+                        if ($refusal === PostedPhoto::EXTENSION_NOT_ALLOWED) {
+                            return null;
+                        }
                     }
                     return $this->formatter->format($owner, $requested, (float) $item->getQtyOrdered());
                 },
@@ -163,21 +183,18 @@ class CustomOptionRows
     }
 
     /**
-     * Takes a posted image off every option that is no File option of the owner, so the save never stores it.
+     * Takes a posted image off every posted option that is no File option of the owner, so the save never stores
+     * it.
      *
      * @param Item $item
-     * @param OptionOwner $owner
+     * @param array $requested
+     * @param int[] $fileOptionIds the owner's File options
      * @return void
      */
-    private function dropFileInfoOfOtherOptions(Item $item, OptionOwner $owner): void
+    private function dropFileInfoOfOtherOptions(Item $item, array $requested, array $fileOptionIds): void
     {
-        $fileOptionIds = [];
-        foreach ($this->catalogOptions->byId($owner->product) as $optionId => $option) {
-            if ($option->getGroupByType() === ProductCustomOptionInterface::OPTION_GROUP_FILE) {
-                $fileOptionIds[] = (int) $optionId;
-            }
-        }
-        $dropped = $this->postedOptions->dropFileInfoOfOtherOptions($item, $fileOptionIds);
+        $otherOptionIds = array_values(array_diff(array_map('intval', array_keys($requested)), $fileOptionIds));
+        $dropped = $this->postedOptions->dropFileInfo($item, $otherOptionIds);
         if ($dropped !== []) {
             $this->logger->warning(
                 'An image posted in file_info for an option that is no File option of the product was not stored.',
@@ -187,20 +204,17 @@ class CustomOptionRows
     }
 
     /**
-     * Gives the ids of the owner's file options the row names.
+     * Gives the ids of the owner's File options.
      *
      * @param OptionOwner $owner
-     * @param array $requested
      * @return int[]
      */
-    private function fileOptionIds(OptionOwner $owner, array $requested): array
+    private function fileOptionIdsOf(OptionOwner $owner): array
     {
         $ids = [];
         foreach ($this->catalogOptions->byId($owner->product) as $optionId => $option) {
-            if (array_key_exists($optionId, $requested)
-                && $option->getGroupByType() === ProductCustomOptionInterface::OPTION_GROUP_FILE
-            ) {
-                $ids[] = $optionId;
+            if ($option->getGroupByType() === ProductCustomOptionInterface::OPTION_GROUP_FILE) {
+                $ids[] = (int) $optionId;
             }
         }
         return $ids;

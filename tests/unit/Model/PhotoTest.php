@@ -26,6 +26,7 @@ use Magento\Catalog\Model\Product\Option\Type\File;
 use Magento\Catalog\Model\Webapi\Product\Option\Type\File\Processor;
 use Magento\Framework\Api\Data\ImageContentInterface;
 use Magento\Framework\Api\ImageContent;
+use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\App\RequestInterface;
 use Magento\Framework\App\ResponseInterface;
 use Magento\Framework\Controller\Result\Forward;
@@ -40,6 +41,7 @@ use Magento\Framework\Serialize\Serializer\Json;
 use Magento\Framework\Url\Decoder;
 use Magento\Framework\Url\Encoder;
 use Magento\Framework\UrlInterface;
+use Magento\MediaStorage\Model\File\Validator\NotProtectedExtension;
 use Magento\Sales\Controller\Download\DownloadCustomOption;
 use Magento\Sales\Model\Download;
 use Magento\Sales\Model\Order\Item;
@@ -54,6 +56,9 @@ use PHPUnit\Framework\TestCase;
 class PhotoTest extends TestCase
 {
     private const CONTENT = 'png bytes';
+
+    /** @var string[] the names core's processor was given */
+    private array $namesGivenToCore = [];
 
     /**
      * Core's facts come in the storefront's order, with the order path in the order folder on 2.4.8 too.
@@ -102,6 +107,86 @@ class PhotoTest extends TestCase
             );
             self::assertMatchesRegularExpression('#^custom_options/order/[a-z0-9]/[a-z0-9]/[a-z0-9]{32}\.png$#', $facts['order_path']);
         }
+    }
+
+    /**
+     * The stored file takes its extension from the image's type, which core checked against the bytes, never from
+     * the posted name.
+     *
+     * @param string $postedName
+     * @param string $type
+     * @param string $extension
+     */
+    #[Test]
+    #[DataProvider('postedNames')]
+    public function theStoredFileTakesItsExtensionFromTheImagesType(
+        string $postedName,
+        string $type,
+        string $extension,
+    ): void {
+        $image = new ImageContent(['name' => $postedName, 'type' => $type, 'base64_encoded_data' => 'cG5n']);
+
+        $facts = $this->postedPhoto($this->coresProcessor())->store($image);
+
+        self::assertMatchesRegularExpression('/^[a-z0-9]{32}$/', $this->namesGivenToCore[0]);
+        self::assertStringEndsWith('.' . $extension, $facts['quote_path']);
+        self::assertStringEndsWith('.' . $extension, $facts['order_path']);
+        self::assertSame($postedName, $facts['title']);
+    }
+
+    /**
+     * Posted names with the image type, and the extension the stored file gets.
+     *
+     * @return array
+     */
+    public static function postedNames(): array
+    {
+        return [
+            'php' => ['art.php', 'image/png', 'png'],
+            'phtml' => ['art.phtml', 'image/gif', 'gif'],
+            'phar' => ['art.phar', 'image/jpeg', 'jpg'],
+            'a png named jpg' => ['art.jpg', 'image/png', 'png'],
+            'no extension' => ['art', 'image/png', 'png'],
+        ];
+    }
+
+    /**
+     * Posted names checked against a File option's own extensions and the store's protected extensions.
+     *
+     * @return array
+     */
+    public static function namesForTheOption(): array
+    {
+        return [
+            'allowed' => ['art.PNG', 'png, jpg', null],
+            'no list of its own' => ['art.bmp', '', null],
+            'not in the list' => ['art.gif', 'png, jpg', PostedPhoto::EXTENSION_NOT_ALLOWED],
+            'no extension with a list' => ['art', 'png', PostedPhoto::EXTENSION_NOT_ALLOWED],
+            'protected' => ['art.php', '', PostedPhoto::PROTECTED_EXTENSION],
+            'protected in capitals' => ['art.PHTML', '', PostedPhoto::PROTECTED_EXTENSION],
+            'protected though listed' => ['art.php', 'png, php', PostedPhoto::PROTECTED_EXTENSION],
+        ];
+    }
+
+    /**
+     * A posted name is refused as the checkout's upload refuses it.
+     *
+     * @param string $postedName
+     * @param string $optionExtensions
+     * @param string|null $refusal
+     */
+    #[Test]
+    #[DataProvider('namesForTheOption')]
+    public function aPostedNameIsRefusedAsTheCheckoutsUploadRefusesIt(
+        string $postedName,
+        string $optionExtensions,
+        ?string $refusal,
+    ): void {
+        $option = $this->getMockBuilder(Option::class)->disableOriginalConstructor()->onlyMethods([])->getMock();
+        $option->setData('file_extension', $optionExtensions);
+        $image = new ImageContent(['name' => $postedName, 'type' => 'image/png']);
+
+        self::assertSame($refusal, $this->postedPhoto($this->coresProcessor())->nameRefusal($option, $image));
     }
 
     /**
@@ -157,7 +242,15 @@ class PhotoTest extends TestCase
         );
         $filesystem = $this->createMock(Filesystem::class);
         $filesystem->method('getDirectoryRead')->willReturn($media);
-        return new PostedPhoto($processor, new PostedCustomOptions(), $filesystem, new Random());
+        $config = $this->createMock(ScopeConfigInterface::class);
+        $config->method('getValue')->willReturn(['php' => 'php', 'phtml' => 'phtml', 'phar' => 'phar']);
+        return new PostedPhoto(
+            $processor,
+            new PostedCustomOptions(),
+            $filesystem,
+            new Random(),
+            new NotProtectedExtension($config),
+        );
     }
 
     /**
@@ -170,8 +263,14 @@ class PhotoTest extends TestCase
     {
         $processor = $this->createMock(Processor::class);
         $processor->method('processFileContent')->willReturnCallback(
-            static function (ImageContentInterface $image): array {
-                $name = Uploader::getCorrectFileName((string) $image->getName());
+            function (ImageContentInterface $image): array {
+                $this->namesGivenToCore[] = (string) $image->getName();
+                $name = (string) $image->getName();
+                if (!str_contains($name, '.')) {
+                    // ImageProcessor::getFileName gives a name without an extension that of the image's type.
+                    $name .= '.' . ['image/png' => 'png', 'image/jpeg' => 'jpg', 'image/gif' => 'gif'][$image->getType()];
+                }
+                $name = Uploader::getCorrectFileName($name);
                 $relative = Uploader::getDispersionPath($name) . '/' . $name;
                 return [
                     'type' => $image->getType(), 'title' => $image->getName(),

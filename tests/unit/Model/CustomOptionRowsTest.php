@@ -593,6 +593,47 @@ class CustomOptionRowsTest extends TestCase
     }
 
     /**
+     * A photo posted with a protected extension is never stored, and the row is left as posted.
+     */
+    #[Test]
+    public function aPhotoWithAProtectedExtensionIsNeverStored(): void
+    {
+        $this->owner = fn (): OptionOwner => new OptionOwner($this->print(['options' => [
+            self::entryOf(9, 'Artwork', 'art.php', 'file'),
+        ]]), 'print');
+        $this->images[9] = $this->image('art.php');
+        $row = $this->posted(43, 'print', ['9' => 'file'], [], ['9' => $this->images[9]]);
+
+        $this->rows()->complete($this->order([$row]));
+
+        self::assertSame([], $this->stored);
+        self::assertNull($this->fileInfoOf($row, 9), 'the save stores nothing either');
+        self::assertNull($row->getProductOptions());
+        self::assertSame(['9' => 'file'], (new PostedCustomOptions())->read($row));
+        self::assertStringContainsString('protected extension', $this->logged[0][0]);
+    }
+
+    /**
+     * A photo whose name has an extension the option does not allow is stored once and the row left as posted.
+     */
+    #[Test]
+    public function aPhotoWithAnExtensionTheOptionDoesNotAllowLeavesTheRowAsPosted(): void
+    {
+        $this->owner = fn (): OptionOwner => new OptionOwner($this->print(['options' => [
+            self::entryOf(9, 'Artwork', 'art.bmp', 'file'),
+        ]]), 'print');
+        $this->images[9] = $this->image('art.bmp');
+        $row = $this->posted(43, 'print', ['9' => 'file']);
+
+        $this->rows()->complete($this->order([$row]));
+
+        self::assertCount(1, $this->stored);
+        self::assertNull($row->getProductOptions());
+        self::assertSame(['9' => self::photoFacts('art.bmp')], (new PostedCustomOptions())->read($row));
+        self::assertSame('A photo of an order row left as posted: the option does not take it.', $this->logged[0][0]);
+    }
+
+    /**
      * A file_info on a row whose product is not found is left to core.
      */
     #[Test]
@@ -742,6 +783,13 @@ class CustomOptionRowsTest extends TestCase
                 => ((new PostedCustomOptions())->read($item)[$optionId] ?? null) === 'file'
                     ? $this->images[$optionId] ?? null
                     : null,
+        );
+        $photo->method('nameRefusal')->willReturnCallback(
+            static fn ($option, ImageContentInterface $image): ?string => match (true) {
+                str_ends_with((string) $image->getName(), '.php') => PostedPhoto::PROTECTED_EXTENSION,
+                str_ends_with((string) $image->getName(), '.bmp') => PostedPhoto::EXTENSION_NOT_ALLOWED,
+                default => null,
+            },
         );
         $photo->method('store')->willReturnCallback(function (ImageContentInterface $image): array {
             $facts = self::photoFacts((string) $image->getName());
